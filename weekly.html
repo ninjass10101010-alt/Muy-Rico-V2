@@ -73,6 +73,62 @@
     }
     .wk-closed-banner button:hover { opacity: 1; }
 
+    .wk-preview-banner {
+      max-width: 1040px;
+      margin: 0 auto 1.15rem;
+      background: #14213D;
+      border: 1.5px solid rgba(216, 177, 83, 0.72);
+      color: #FAF6EC;
+      border-radius: 16px;
+      padding: 0.78rem 1rem;
+      font-size: 0.84rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem 1rem;
+      box-shadow: 0 8px 24px rgba(11, 20, 38, 0.16);
+    }
+    .wk-preview-banner-text {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 600;
+    }
+    .wk-preview-pill {
+      display: inline-block;
+      background: #F4D88F;
+      color: #14213D;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .wk-preview-states {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .wk-preview-state-btn {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(244, 216, 143, 0.4);
+      color: #FAF6EC;
+      border-radius: 999px;
+      padding: 0.28rem 0.7rem;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .wk-preview-state-btn.active {
+      background: #F4D88F;
+      color: #14213D;
+      border-color: #F4D88F;
+    }
+
     .wk-sale-switcher {
       max-width: 1040px;
       margin: 0 auto 1.45rem;
@@ -1866,6 +1922,9 @@
         </p>
       </div>
 
+      <!-- Admin Draft Preview Banner (shown only with valid signed preview link) -->
+      <div id="wk-preview-banner" class="wk-preview-banner" role="status" style="display:none;"></div>
+
       <!-- Seasonal Theme Ribbon (Christmas Celebration / New Year's 2027) -->
       <div id="wk-theme-ribbon" class="wk-theme-ribbon" style="display:none;"></div>
 
@@ -2183,6 +2242,18 @@
         return (sp.get('drop') || sp.get('sale') || '').trim();
       } catch { return ''; }
     })();
+    const previewToken = (() => {
+      try {
+        return (new URLSearchParams(location.search).get('preview') || '').trim();
+      } catch { return ''; }
+    })();
+    let previewStateOverride = (() => {
+      try {
+        const ps = (new URLSearchParams(location.search).get('preview_state') || '').toLowerCase().trim();
+        return ['live', 'coming_soon', 'closed'].includes(ps) ? ps : 'live';
+      } catch { return 'live'; }
+    })();
+    let isPreviewMode = false;
     const previewThemeOverride = (() => {
       try {
         const sp = new URLSearchParams(location.search);
@@ -2237,7 +2308,7 @@
     }
 
     function trackWeeklyEvent(eventType, itemId = null) {
-      if (!currentDrop?.id) return;
+      if (!currentDrop?.id || isPreviewMode) return;
       try {
         fetch(ORDER_API + '/api/weekly-drops/track', {
           method: 'POST',
@@ -2283,6 +2354,7 @@
 
       if (activeDrops.length || currentDrop) renderSaleSwitcher();
       if (currentDrop) renderDrop();
+      renderPreviewBanner();
       renderWeeklyReviews();
     }
 
@@ -3212,6 +3284,49 @@
       }
     }
 
+    function renderPreviewBanner() {
+      const banner = document.getElementById('wk-preview-banner');
+      if (!banner) return;
+      if (!isPreviewMode || !currentDrop) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
+      const badge = currentLang === 'es' ? 'VISTA PREVIA' : 'DRAFT PREVIEW';
+      const note = currentLang === 'es'
+        ? `No visible para clientes · Estado real: ${(currentDrop.status || 'draft').toUpperCase()} · Pago deshabilitado`
+        : `Not visible to customers · Real status: ${(currentDrop.status || 'draft').toUpperCase()} · Checkout disabled`;
+      const btnStates = [
+        { id: 'live', label: currentLang === 'es' ? 'Como Abierta' : 'As Live' },
+        { id: 'coming_soon', label: currentLang === 'es' ? 'Próximamente' : 'As Opening Soon' },
+        { id: 'closed', label: currentLang === 'es' ? 'Cerrada' : 'As Closed' },
+      ];
+      banner.innerHTML = `
+        <div class="wk-preview-banner-text">
+          <span class="wk-preview-pill">${escapeHtml(badge)}</span>
+          <span>${escapeHtml(note)}</span>
+        </div>
+        <div class="wk-preview-states" role="group" aria-label="Preview state">
+          ${btnStates.map(s => `<button type="button" class="wk-preview-state-btn${previewStateOverride === s.id ? ' active' : ''}" onclick="setPreviewState('${s.id}')">${escapeHtml(s.label)}</button>`).join('')}
+        </div>`;
+      banner.style.display = 'flex';
+    }
+
+    function setPreviewState(nextState) {
+      if (!['live', 'coming_soon', 'closed'].includes(nextState)) return;
+      previewStateOverride = nextState;
+      if (currentDrop && isPreviewMode) {
+        currentDrop.state = nextState;
+        try {
+          const sp = new URLSearchParams(location.search);
+          sp.set('preview_state', nextState);
+          history.replaceState({}, '', location.pathname + '?' + sp.toString());
+        } catch {}
+        renderPreviewBanner();
+        renderDrop();
+      }
+    }
+
     function renderClosedBanner() {
       const banner = document.getElementById('wk-closed-banner');
       if (!banner) return;
@@ -3295,6 +3410,7 @@
 
     function renderDrop() {
       document.getElementById('wk-loading').style.display = 'none';
+      renderPreviewBanner();
       renderClosedBanner();
       const activeTheme = applyWeeklyTheme(currentDrop);
       const hero = document.getElementById('wk-hero');
@@ -3543,6 +3659,16 @@
         }
         renderFulfillmentTabs();
         renderSummary();
+        const submitBtn = document.getElementById('wk-submit-btn');
+        if (submitBtn) {
+          submitBtn.disabled = isPreviewMode;
+          const span = submitBtn.querySelector('span');
+          if (span) {
+            span.textContent = isPreviewMode
+              ? (currentLang === 'es' ? 'Modo Vista Previa — Pago Deshabilitado' : 'Preview Mode — Checkout Disabled')
+              : (currentLang === 'es' ? 'Continuar al Pago Total' : 'Continue to Full Payment');
+          }
+        }
       } else {
         if (!confirmingOrderReturn) {
           checkoutSec.style.display = 'none';
@@ -3573,6 +3699,12 @@
     async function submitWeeklyOrder(e) {
       e.preventDefault();
       showError('');
+      if (isPreviewMode) {
+        showError(currentLang === 'es'
+          ? 'Modo vista previa — el pago está deshabilitado.'
+          : 'Preview mode — checkout is disabled until this drop is published live.');
+        return false;
+      }
       if (!currentDrop || currentDrop.state !== 'live') return false;
 
       const items = [
@@ -3988,10 +4120,29 @@
 
     async function loadWeeklyDrop() {
       try {
-        const query = requestedDropId ? '?drop=' + encodeURIComponent(requestedDropId) : '';
+        const sp = new URLSearchParams();
+        if (requestedDropId) sp.set('drop', requestedDropId);
+        if (previewToken) {
+          sp.set('preview', previewToken);
+          sp.set('preview_state', previewStateOverride);
+        }
+        const query = sp.toString() ? '?' + sp.toString() : '';
         const res = await fetch(ORDER_API + '/api/weekly-drops/current' + query);
+        if (res.status === 403 && previewToken) {
+          document.getElementById('wk-loading').style.display = 'none';
+          const waitSec = document.getElementById('wk-waitlist-section');
+          const waitHeading = document.getElementById('wk-waitlist-heading');
+          const waitCopy = document.getElementById('wk-waitlist-copy');
+          if (waitHeading) waitHeading.textContent = currentLang === 'es' ? 'Este enlace de vista previa expiró' : 'This preview link expired';
+          if (waitCopy) waitCopy.textContent = currentLang === 'es'
+            ? 'Genera un nuevo enlace de vista previa desde el panel de administración.'
+            : 'Open a fresh preview link from the Weekly Sale page in the admin dashboard.';
+          if (waitSec) waitSec.style.display = 'block';
+          return;
+        }
         if (!res.ok) throw new Error('Failed to load weekly drop');
         const data = await res.json();
+        isPreviewMode = Boolean(data.is_preview || data.drop?.is_preview);
         activeDrops = Array.isArray(data.active_drops)
           ? data.active_drops
           : (data.drop ? [data.drop] : []);
@@ -3999,7 +4150,7 @@
 
         // If the requested drop (e.g., an ended flash sale) is closed while another
         // drop is live, automatically bring visitors straight to the open sale.
-        if (currentDrop && currentDrop.state === 'closed') {
+        if (!isPreviewMode && currentDrop && currentDrop.state === 'closed') {
           const openDrop = activeDrops.find(d => d && d.id !== currentDrop.id && d.state === 'live');
           if (openDrop) {
             closedRedirectNotice = {

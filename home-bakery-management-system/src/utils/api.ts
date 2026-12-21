@@ -2202,12 +2202,25 @@ export async function createWeeklyDropApi(payload: Partial<WeeklyDrop>): Promise
   return data.drop;
 }
 
-export async function updateWeeklyDropApi(id: string, payload: Partial<WeeklyDrop>): Promise<WeeklyDrop> {
+export async function updateWeeklyDropApi(
+  id: string,
+  payload: Partial<WeeklyDrop> & { expected_updated_at?: string }
+): Promise<WeeklyDrop> {
   const data = await apiFetch<{ drop: WeeklyDrop }>(`/api/weekly-drops/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
   return data.drop;
+}
+
+export async function fetchWeeklyDropPreviewTokenApi(id: string): Promise<{
+  drop_id: string;
+  status: string;
+  token: string;
+  expires_at: string;
+  preview_path: string;
+}> {
+  return apiFetch(`/api/weekly-drops/${encodeURIComponent(id)}/preview-token`);
 }
 
 export async function deleteWeeklyDropApi(id: string): Promise<{ ok: boolean; archived?: boolean }> {

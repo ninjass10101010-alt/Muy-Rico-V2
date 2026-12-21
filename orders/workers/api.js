@@ -168,6 +168,9 @@ import {
   validateAndPriceWeeklyOrder,
   sanitizeWeeklyAnalyticsEvent,
   summarizeWeeklyDropAnalytics,
+  createWeeklyDropPreviewToken,
+  verifyWeeklyDropPreviewToken,
+  checkDropVersionConflict,
 } from './weekly-drop-lib.js';
 import {
   buildQuoteReplyUrl,
@@ -637,6 +640,8 @@ export default {
       if (path === '/api/weekly-drops' && method === 'GET') return await listWeeklyDrops(env);
       if (path === '/api/weekly-drops' && method === 'POST') return await createWeeklyDrop(request, env);
       if (path === '/api/storefront-mode' && method === 'PUT') return await updateStorefrontMode(request, env);
+      const wdptm = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)\/preview-token$/);
+      if (wdptm && method === 'GET') return await getWeeklyDropPreviewToken(wdptm[1], env);
       const wdam = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)\/analytics$/);
       if (wdam && method === 'GET') return await getWeeklyDropAnalytics(wdam[1], env);
       const wdom = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)\/orders$/);
@@ -8453,11 +8458,58 @@ async function loadWeeklyDropDetails(env, dropRow, nowIso) {
   return { items: items || [], availability };
 }
 
+function getWeeklyPreviewSecret(env) {
+  return String(env?.PREVIEW_TOKEN_SECRET || env?.PAYMENT_WEBHOOK_SECRET || '').trim();
+}
+
+async function getWeeklyDropPreviewToken(id, env) {
+  const dropRow = await env.DB.prepare('SELECT id, status FROM weekly_drops WHERE id = ?').bind(id).first();
+  if (!dropRow) return json({ error: 'Weekly drop not found' }, 404);
+  const secret = getWeeklyPreviewSecret(env);
+  if (!secret) {
+    return json({ error: 'Preview signing secret is not configured' }, 503);
+  }
+  const { token, expires_at } = await createWeeklyDropPreviewToken(id, secret);
+  return json({
+    drop_id: id,
+    status: dropRow.status,
+    token,
+    expires_at,
+    preview_path: `/weekly?drop=${encodeURIComponent(id)}&preview=${encodeURIComponent(token)}`,
+  }, 200);
+}
+
 async function getCurrentWeeklyDrop(env, url = null) {
   const nowIso = new Date().toISOString();
   await expireWeeklyDropHolds(env, nowIso);
   const storefrontMode = await getStorefrontOrderingMode(env);
   const requestedId = (url?.searchParams?.get('drop') || url?.searchParams?.get('sale') || '').trim();
+  const previewToken = (url?.searchParams?.get('preview') || '').trim();
+  const previewState = (url?.searchParams?.get('preview_state') || '').trim().toLowerCase();
+
+  // Signed admin preview link: renders any draft/closed/archived drop safely without leaking it publicly.
+  if (requestedId && previewToken) {
+    const secret = getWeeklyPreviewSecret(env);
+    const valid = await verifyWeeklyDropPreviewToken(previewToken, requestedId, secret);
+    if (!valid) {
+      return json({ error: 'Preview link is invalid or expired' }, 403);
+    }
+    const prevRow = await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(requestedId).first();
+    if (!prevRow) {
+      return json({ error: 'Weekly drop not found' }, 404);
+    }
+    const details = await loadWeeklyDropDetails(env, prevRow, nowIso);
+    const previewDrop = serializePublicDrop(prevRow, details.availability, nowIso, {
+      preview: true,
+      previewState,
+    });
+    return json({
+      storefront_mode: storefrontMode,
+      is_preview: true,
+      drop: previewDrop,
+      active_drops: [previewDrop],
+    }, 200);
+  }
 
   const { results: activeRows } = await env.DB.prepare(
     "SELECT * FROM weekly_drops WHERE status = 'active' ORDER BY pickup_date ASC, closes_at ASC, created_at DESC"
@@ -8833,6 +8885,15 @@ async function updateWeeklyDrop(id, request, env) {
 
   let body;
   try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const conflictCheck = checkDropVersionConflict(existing.updated_at, body?.expected_updated_at);
+  if (conflictCheck.conflict) {
+    return json({
+      error: 'This drop was updated somewhere else. Reload the latest version before saving.',
+      code: 'STALE_DROP',
+      server_updated_at: conflictCheck.server_updated_at,
+    }, 409);
+  }
 
   const norm = normalizeDropPayload(body, existing);
   if (!norm.ok) return json({ error: norm.error }, 400);

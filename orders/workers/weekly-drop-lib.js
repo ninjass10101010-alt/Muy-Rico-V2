@@ -3,7 +3,111 @@
 export const ALLOWED_STOREFRONT_MODES = ['weekly_only', 'both', 'full_menu'];
 export const ALLOWED_DROP_STATUSES = ['draft', 'active', 'closed', 'archived'];
 export const ALLOWED_DROP_THEMES = ['auto', 'default', 'christmas', 'new_year'];
+export const ALLOWED_PREVIEW_STATES = ['live', 'coming_soon', 'closed'];
 export const ALLOWED_FULFILLMENT_TYPES = ['pickup', 'meetup', 'delivery'];
+
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(str) {
+  const padded = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function constantTimeEqualBytes(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function importHmacKey(secret) {
+  return crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+}
+
+export async function createWeeklyDropPreviewToken(
+  dropId,
+  secret,
+  nowMs = Date.now(),
+  ttlMs = 24 * 60 * 60 * 1000
+) {
+  const cleanId = String(dropId || '').trim();
+  const cleanSecret = String(secret || '').trim();
+  if (!cleanId || !cleanSecret) {
+    throw new Error('Missing dropId or preview signing secret');
+  }
+  const expMs = nowMs + Math.max(60_000, ttlMs);
+  const payloadBytes = new TextEncoder().encode(JSON.stringify({ d: cleanId, exp: expMs }));
+  const payloadB64 = bytesToBase64Url(payloadBytes);
+  const key = await importHmacKey(cleanSecret);
+  const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64));
+  const sigB64 = bytesToBase64Url(new Uint8Array(sigBuf));
+  return {
+    token: `${payloadB64}.${sigB64}`,
+    expires_at: new Date(expMs).toISOString(),
+  };
+}
+
+export async function verifyWeeklyDropPreviewToken(
+  token,
+  expectedDropId,
+  secret,
+  nowMs = Date.now()
+) {
+  try {
+    const raw = String(token || '').trim();
+    const cleanExpected = String(expectedDropId || '').trim();
+    const cleanSecret = String(secret || '').trim();
+    if (!raw || !cleanExpected || !cleanSecret) return false;
+    const parts = raw.split('.');
+    if (parts.length !== 2) return false;
+    const [payloadB64, sigB64] = parts;
+    if (!payloadB64 || !sigB64) return false;
+
+    const key = await importHmacKey(cleanSecret);
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64))
+    );
+    const providedSig = base64UrlToBytes(sigB64);
+    if (!constantTimeEqualBytes(expectedSig, providedSig)) return false;
+
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64)));
+    if (!payload || payload.d !== cleanExpected) return false;
+    const expMs = Number(payload.exp);
+    if (!Number.isFinite(expMs) || expMs <= nowMs) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function checkDropVersionConflict(existingUpdatedAt, expectedUpdatedAt) {
+  if (expectedUpdatedAt === undefined || expectedUpdatedAt === null || expectedUpdatedAt === '') {
+    return { conflict: false };
+  }
+  const expected = String(expectedUpdatedAt).trim();
+  const actual = String(existingUpdatedAt || '').trim();
+  if (!expected || expected === actual) {
+    return { conflict: false };
+  }
+  return {
+    conflict: true,
+    server_updated_at: actual,
+  };
+}
 
 export function resolveDropTheme(drop) {
   if (!drop) return 'default';
@@ -439,10 +543,14 @@ export function computeDropState(drop, availability, nowIso = new Date().toISOSt
   return 'live';
 }
 
-export function serializePublicDrop(drop, availability, nowIso = new Date().toISOString()) {
+export function serializePublicDrop(drop, availability, nowIso = new Date().toISOString(), options = {}) {
   if (!drop) return null;
   const zones = parseJsonArray(drop.delivery_zones || drop.delivery_zones_json, DEFAULT_DELIVERY_ZONES);
-  const state = computeDropState(drop, availability, nowIso);
+  const isPreview = Boolean(options?.preview);
+  const requestedPreviewState = String(options?.previewState || '').trim().toLowerCase();
+  const state = isPreview
+    ? (ALLOWED_PREVIEW_STATES.includes(requestedPreviewState) ? requestedPreviewState : 'live')
+    : computeDropState(drop, availability, nowIso);
   return {
     id: drop.id,
     title_en: drop.title_en,
@@ -455,6 +563,7 @@ export function serializePublicDrop(drop, availability, nowIso = new Date().toIS
       : 'auto',
     resolved_theme: resolveDropTheme(drop),
     state,
+    ...(isPreview ? { is_preview: true } : {}),
     hero_image_url: drop.hero_image_url || null,
     opens_at: drop.opens_at,
     closes_at: drop.closes_at,

@@ -17,6 +17,9 @@ import {
   isLikelyBotUserAgent,
   sanitizeWeeklyAnalyticsEvent,
   summarizeWeeklyDropAnalytics,
+  createWeeklyDropPreviewToken,
+  verifyWeeklyDropPreviewToken,
+  checkDropVersionConflict,
 } from '../workers/weekly-drop-lib.js';
 
 const NOW = '2026-12-15T15:00:00.000Z';
@@ -874,5 +877,58 @@ describe('weekly drop hero_image_url', () => {
     const plain = makeDrop();
     const pubNull = serializePublicDrop(plain, computeDropAvailability(plain, ITEMS, [], NOW), NOW);
     expect(pubNull.hero_image_url).toBeNull();
+  });
+});
+
+describe('draft preview tokens and optimistic concurrency conflict checks', () => {
+  const SECRET = 'unit-test-preview-signing-secret-123';
+
+  it('signs and verifies a scoped preview token for the matching dropId', async () => {
+    const nowMs = Date.parse('2026-12-21T15:00:00.000Z');
+    const { token, expires_at } = await createWeeklyDropPreviewToken('drop_nye_2027', SECRET, nowMs, 60 * 60 * 1000);
+    expect(expires_at).toBe('2026-12-21T16:00:00.000Z');
+    expect(await verifyWeeklyDropPreviewToken(token, 'drop_nye_2027', SECRET, nowMs + 1000)).toBe(true);
+    // Rejects wrong drop, wrong secret, tampered token, expired token
+    expect(await verifyWeeklyDropPreviewToken(token, 'drop_xmas_week2_2026', SECRET, nowMs + 1000)).toBe(false);
+    expect(await verifyWeeklyDropPreviewToken(token, 'drop_nye_2027', 'other-secret', nowMs + 1000)).toBe(false);
+    expect(await verifyWeeklyDropPreviewToken(token + 'x', 'drop_nye_2027', SECRET, nowMs + 1000)).toBe(false);
+    expect(await verifyWeeklyDropPreviewToken(token, 'drop_nye_2027', SECRET, nowMs + 60 * 60 * 1000 + 1)).toBe(false);
+  });
+
+  it('serializes draft preview drops with requested previewState and still strips private costs', () => {
+    const draftDrop = makeDrop({ status: 'draft', id: 'drop_draft_1' });
+    const itemsWithCosts = [{
+      ...ITEMS[0],
+      material_cost_cents: 250,
+      packaging_cost_cents: 50,
+      flavors_json: JSON.stringify([{ id: 'cc', name_en: 'Chip', cost_cents: 80 }]),
+    }];
+    const avail = computeDropAvailability(draftDrop, itemsWithCosts, [], NOW);
+    const prevLive = serializePublicDrop(draftDrop, avail, NOW, { preview: true, previewState: 'live' });
+    expect(prevLive.is_preview).toBe(true);
+    expect(prevLive.state).toBe('live');
+    expect(prevLive.items[0].material_cost_cents).toBeUndefined();
+    expect(prevLive.items[0].flavors[0].cost_cents).toBeUndefined();
+
+    const prevSoon = serializePublicDrop(draftDrop, avail, NOW, { preview: true, previewState: 'coming_soon' });
+    expect(prevSoon.state).toBe('coming_soon');
+  });
+
+  it('detects updated_at version conflicts accurately', () => {
+    expect(checkDropVersionConflict('2026-12-21 14:00:00', undefined)).toEqual({ conflict: false });
+    expect(checkDropVersionConflict('2026-12-21 14:00:00', '')).toEqual({ conflict: false });
+    expect(checkDropVersionConflict('2026-12-21 14:00:00', '2026-12-21 14:00:00')).toEqual({ conflict: false });
+    expect(checkDropVersionConflict('2026-12-21 14:05:00', '2026-12-21 14:00:00')).toEqual({
+      conflict: true,
+      server_updated_at: '2026-12-21 14:05:00',
+    });
+  });
+
+  it('keeps items null on status-only PATCH payloads so existing items are never wiped', () => {
+    const existing = makeDrop({ status: 'draft', updated_at: '2026-12-21 14:00:00' });
+    const norm = normalizeDropPayload({ status: 'active' }, existing);
+    expect(norm.ok).toBe(true);
+    expect(norm.drop.status).toBe('active');
+    expect(norm.items).toBeNull();
   });
 });

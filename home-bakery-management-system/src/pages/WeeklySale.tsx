@@ -46,6 +46,7 @@ import {
   fetchMarketItems,
   fetchWeeklyDropAnalyticsApi,
   fetchWeeklyDropOrdersApi,
+  fetchWeeklyDropPreviewTokenApi,
   fetchWeeklyDropsApi,
   fetchWeeklyDropSubscribersApi,
   updateStorefrontModeApi,
@@ -238,6 +239,37 @@ export default function WeeklySale() {
   const [showSpanishCopy, setShowSpanishCopy] = useState(false);
   const [heroUploading, setHeroUploading] = useState(false);
   const [heroError, setHeroError] = useState<string | null>(null);
+  const [loadedSnapshot, setLoadedSnapshot] = useState<string>("");
+  const [serverStaleAt, setServerStaleAt] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [flavorUploadingKey, setFlavorUploadingKey] = useState<string | null>(null);
+
+  const isDirty = useMemo(() => {
+    if (!draft || isNewUnsaved) return false;
+    return loadedSnapshot !== "" && JSON.stringify(draft) !== loadedSnapshot;
+  }, [draft, isNewUnsaved, loadedSnapshot]);
+
+  const handleFlavorPhotoUpload = async (
+    itemIdx: number,
+    flavors: WeeklyDropFlavor[],
+    fIdx: number,
+    file: File | undefined | null
+  ) => {
+    if (!file) return;
+    const key = `${itemIdx}_${fIdx}`;
+    setFlavorUploadingKey(key);
+    try {
+      const prepared = await preparePhotoForUpload(file, { maxDimension: 800 });
+      const { url } = await uploadImage(prepared);
+      const next = flavors.map((x, i) => (i === fIdx ? { ...x, image_url: url } : x));
+      updateItem(itemIdx, { flavors_json: JSON.stringify(next) });
+      toast.success("Flavor photo uploaded — click Save to keep it.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Photo upload failed");
+    } finally {
+      setFlavorUploadingKey(null);
+    }
+  };
 
   const handleHeroUpload = async (file: File | undefined | null) => {
     if (!file) return;
@@ -302,11 +334,15 @@ export default function WeeklySale() {
           res.drops[0];
         setSelectedId(pick.id);
         setDraft(structuredClone(pick));
+        setLoadedSnapshot(JSON.stringify(pick));
+        setServerStaleAt(null);
         setIsNewUnsaved(false);
       } else {
         const blank = createBlankWeeklyDrop();
         setSelectedId(blank.id);
         setDraft(blank);
+        setLoadedSnapshot("");
+        setServerStaleAt(null);
         setIsNewUnsaved(true);
       }
     } catch (err: any) {
@@ -320,6 +356,29 @@ export default function WeeklySale() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Detect edits saved elsewhere (Muse, another device, or another browser tab) on tab focus.
+  useEffect(() => {
+    if (!draft?.id || isNewUnsaved || saving) return;
+    const checkFreshness = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const res = await fetchWeeklyDropsApi();
+        const latest = res.drops.find((d) => d.id === draft.id);
+        if (latest?.updated_at && draft.updated_at && latest.updated_at !== draft.updated_at) {
+          setServerStaleAt(latest.updated_at);
+        }
+      } catch {
+        // Ignore transient offline errors during background freshness check
+      }
+    };
+    window.addEventListener("focus", checkFreshness);
+    document.addEventListener("visibilitychange", checkFreshness);
+    return () => {
+      window.removeEventListener("focus", checkFreshness);
+      document.removeEventListener("visibilitychange", checkFreshness);
+    };
+  }, [draft?.id, draft?.updated_at, isNewUnsaved, saving]);
 
   useEffect(() => {
     if (draft && !isNewUnsaved) {
@@ -357,6 +416,8 @@ export default function WeeklySale() {
     if (!found) return;
     setSelectedId(found.id);
     setDraft(structuredClone(found));
+    setLoadedSnapshot(JSON.stringify(found));
+    setServerStaleAt(null);
     setIsNewUnsaved(false);
   };
 
@@ -406,17 +467,32 @@ export default function WeeklySale() {
 
     setSaving(true);
     try {
-      const payload: Partial<WeeklyDrop> = {
-        ...draft,
-        status: targetStatus || draft.status,
-      };
+      const isStatusOnlyChange =
+        !isNewUnsaved &&
+        Boolean(targetStatus) &&
+        targetStatus !== draft.status &&
+        !isDirty;
+
+      const payload: Partial<WeeklyDrop> & { expected_updated_at?: string } = isStatusOnlyChange
+        ? {
+            status: targetStatus,
+            expected_updated_at: draft.updated_at,
+          }
+        : {
+            ...draft,
+            status: targetStatus || draft.status,
+            ...(isNewUnsaved ? {} : { expected_updated_at: draft.updated_at }),
+          };
+
       const saved = isNewUnsaved
         ? await createWeeklyDropApi(payload)
         : await updateWeeklyDropApi(draft.id, payload);
 
       toast.success(
         targetStatus === "active"
-          ? "Weekly drop is now LIVE!"
+          ? isStatusOnlyChange
+            ? "Weekly drop is now LIVE! (Items kept untouched)"
+            : "Weekly drop is now LIVE!"
           : targetStatus === "closed"
             ? "Weekly drop closed."
             : "Weekly drop saved."
@@ -424,14 +500,74 @@ export default function WeeklySale() {
       setIsNewUnsaved(false);
       setSelectedId(saved.id);
       setDraft(structuredClone(saved));
+      setLoadedSnapshot(JSON.stringify(saved));
+      setServerStaleAt(null);
       const res = await fetchWeeklyDropsApi();
       setDrops(res.drops);
       setStorefrontMode(res.storefront_mode);
       setSubscriberCount(res.subscriber_count);
     } catch (err: any) {
-      toast.error(err?.message || "Could not save weekly drop");
+      if (err?.status === 409) {
+        const srvAt = err?.body?.server_updated_at || "newer version";
+        setServerStaleAt(srvAt);
+        toast.error("This drop was updated somewhere else — click Reload Latest before saving.");
+      } else {
+        toast.error(err?.message || "Could not save weekly drop");
+      }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const buildPreviewUrl = async (): Promise<string | null> => {
+    if (!draft) return null;
+    if (isNewUnsaved) {
+      toast.error("Save Draft first to generate a private preview link.");
+      return null;
+    }
+    if (draft.status === "active" && draft.state === "live") {
+      return activeDropCount > 1
+        ? `${baseStorefrontUrl}?drop=${encodeURIComponent(draft.id)}`
+        : baseStorefrontUrl;
+    }
+    const res = await fetchWeeklyDropPreviewTokenApi(draft.id);
+    const sep = baseStorefrontUrl.includes("?") ? "&" : "?";
+    return `${baseStorefrontUrl}${sep}drop=${encodeURIComponent(draft.id)}&preview=${encodeURIComponent(res.token)}&preview_state=live`;
+  };
+
+  const handleOpenPreview = async () => {
+    if (!draft) return;
+    if (isDirty) {
+      toast.success("Opening saved preview — click Save Draft first to preview unsaved edits.");
+    }
+    setPreviewBusy(true);
+    try {
+      const url = await buildPreviewUrl();
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not open preview link");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleCopyPreviewLink = async () => {
+    if (!draft) return;
+    setPreviewBusy(true);
+    try {
+      const url = await buildPreviewUrl();
+      if (!url) return;
+      const absUrl = url.startsWith("http") ? url : `${window.location.origin}${url}`;
+      await navigator.clipboard.writeText(absUrl);
+      toast.success(
+        draft.status === "active"
+          ? "Live link copied!"
+          : "Private 24-hour preview link copied — safe to share with Rebecca!"
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Could not copy preview link");
+    } finally {
+      setPreviewBusy(false);
     }
   };
 
@@ -770,6 +906,22 @@ export default function WeeklySale() {
 
   return (
     <div className="space-y-5 pb-14">
+      {serverStaleAt && (
+        <div className="flex flex-col gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <strong className="font-bold">Newer version saved elsewhere.</strong>{" "}
+            This drop changed in D1 ({serverStaleAt}) since this tab opened. Saving is blocked until you reload so newer photos or items aren&apos;t overwritten.
+          </div>
+          <button
+            type="button"
+            onClick={() => loadAll()}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100"
+          >
+            <RefreshCw size={13} /> Reload Latest
+          </button>
+        </div>
+      )}
+
       {/* Top Storefront Mode & Quick Launch Actions */}
       <div className="rounded-2xl border border-sand-200 bg-white p-4 shadow-sm sm:p-5 space-y-3.5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -783,14 +935,36 @@ export default function WeeklySale() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
-            <a
-              href={storefrontUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sand-200 bg-white px-3 py-2 text-xs font-semibold text-palm hover:bg-sand-50"
-            >
-              <ExternalLink size={14} /> Preview /weekly
-            </a>
+            {draft && !isNewUnsaved && draft.status !== "active" ? (
+              <>
+                <button
+                  type="button"
+                  disabled={previewBusy}
+                  onClick={handleOpenPreview}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-palm/40 bg-palm/5 px-3 py-2 text-xs font-semibold text-palm hover:bg-palm/10 disabled:opacity-50"
+                >
+                  <ExternalLink size={14} /> {previewBusy ? "Opening…" : "Preview Draft"}
+                </button>
+                <button
+                  type="button"
+                  disabled={previewBusy}
+                  onClick={handleCopyPreviewLink}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sand-200 bg-white px-3 py-2 text-xs font-semibold text-cocoa hover:bg-sand-50 disabled:opacity-50"
+                  title="Copy private 24-hour preview link"
+                >
+                  <Copy size={13} /> Copy Preview Link
+                </button>
+              </>
+            ) : (
+              <a
+                href={storefrontUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sand-200 bg-white px-3 py-2 text-xs font-semibold text-palm hover:bg-sand-50"
+              >
+                <ExternalLink size={14} /> Preview /weekly
+              </a>
+            )}
             <button
               type="button"
               onClick={handleLoadChristmasPreset}
@@ -1538,8 +1712,9 @@ export default function WeeklySale() {
                                     {flavors.map((fl, fIdx) => (
                                       <div
                                         key={`${fl.id}_${fIdx}`}
-                                        className="grid grid-cols-2 gap-2 rounded-lg border border-sand-100 bg-sand-50/70 p-2 sm:grid-cols-[1fr_1fr_56px_74px_92px_auto] sm:items-end"
+                                        className="space-y-2 rounded-lg border border-sand-100 bg-sand-50/70 p-2"
                                       >
+                                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_56px_74px_92px_auto] sm:items-end">
                                         <label className={FIELD_LABEL}>
                                           <span>Name (EN)</span>
                                           <input
@@ -1615,6 +1790,66 @@ export default function WeeklySale() {
                                         >
                                           <Trash2 size={13} />
                                         </button>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-2 border-t border-sand-200/70 pt-2">
+                                        {fl.image_url ? (
+                                          <img
+                                            src={fl.image_url}
+                                            alt={fl.name_en}
+                                            className="h-10 w-10 shrink-0 rounded-lg border border-sand-200 object-cover"
+                                          />
+                                        ) : (
+                                          <div
+                                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-dashed border-sand-300 bg-white text-[10px] font-bold text-cocoa-muted"
+                                            title="No photo set"
+                                          >
+                                            <ImageIcon size={14} />
+                                          </div>
+                                        )}
+                                        <input
+                                          type="text"
+                                          placeholder="Photo URL (https://... or upload)"
+                                          value={fl.image_url || ""}
+                                          onChange={(e) => {
+                                            const val = e.target.value;
+                                            const next = flavors.map((x, i) =>
+                                              i === fIdx ? { ...x, image_url: val || null } : x
+                                            );
+                                            saveFlavors(next);
+                                          }}
+                                          className="min-w-0 flex-1 rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-xs text-cocoa"
+                                        />
+                                        <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-palm/30 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-palm hover:bg-palm/5">
+                                          <Upload size={12} />
+                                          {flavorUploadingKey === `${idx}_${fIdx}` ? "Uploading…" : "Upload"}
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            className="hidden"
+                                            disabled={flavorUploadingKey === `${idx}_${fIdx}`}
+                                            onChange={(e) => {
+                                              const f = e.target.files?.[0];
+                                              e.target.value = "";
+                                              handleFlavorPhotoUpload(idx, flavors, fIdx, f);
+                                            }}
+                                          />
+                                        </label>
+                                        {fl.image_url && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const next = flavors.map((x, i) =>
+                                                i === fIdx ? { ...x, image_url: null } : x
+                                              );
+                                              saveFlavors(next);
+                                            }}
+                                            className="rounded-lg border border-sand-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-cocoa-muted hover:text-red-600"
+                                            title="Clear photo URL"
+                                          >
+                                            Clear
+                                          </button>
+                                        )}
+                                      </div>
                                       </div>
                                     ))}
                                   </div>
