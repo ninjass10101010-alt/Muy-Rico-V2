@@ -1535,96 +1535,193 @@
       color: #FFFDF7;
       transform: scale(1.06);
     }
-    .wk-flavor-guide {
-      grid-column: 1 / -1;
-      background: var(--paper);
-      border: 1.5px solid var(--hairline);
-      border-radius: var(--r-widget);
-      padding: 20px;
-      box-shadow: var(--shadow-card);
+    /* ── Section Headings & Crumbl-Style Flavor Showcase ── */
+    .wk-section-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 1.5rem;
     }
-    body[data-wk-theme="christmas"] .wk-flavor-guide {
-      background: #FFFDF9;
-      border-color: rgba(182, 134, 44, 0.34);
+    .wk-eyebrow {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--clay);
+      margin-bottom: 0.35rem;
     }
-    .wk-flavor-guide-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 14px;
-      flex-wrap: wrap;
-    }
-    .wk-flavor-guide-title {
+    .wk-section-title {
       font-family: var(--font-serif);
-      font-size: 1.28rem;
+      font-size: clamp(1.7rem, 3.2vw, 2.4rem);
       font-weight: 600;
+      line-height: 1.1;
       color: var(--forest);
       margin: 0;
     }
-    .wk-flavor-guide-sub {
-      font-size: 0.78rem;
+    .wk-section-sub {
+      margin: 0.45rem auto 0;
+      font-size: 0.92rem;
+      line-height: 1.55;
       color: var(--color-text-muted);
-      font-weight: 600;
+      max-width: 54ch;
     }
-    .wk-flavor-guide-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
+    .wk-showcase {
+      max-width: 1040px;
+      margin: 0 auto 2.5rem;
     }
-    @media (max-width: 900px) {
-      .wk-flavor-guide-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-    }
-    @media (max-width: 560px) {
-      .wk-flavor-guide-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .wk-flavor-guide-card {
+    .wk-showcase-list {
       display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      background: var(--cream);
-      border: 1px solid var(--hairline);
-      border-radius: 14px;
-      padding: 12px;
+      flex-direction: column;
+      gap: 18px;
     }
-    body[data-wk-theme="christmas"] .wk-flavor-guide-card {
-      background: #FBF7EF;
-      border-color: rgba(182, 134, 44, 0.28);
-    }
-    .wk-flavor-guide-thumb {
-      width: 60px;
-      height: 60px;
-      border-radius: 12px;
+    .wk-showcase-row {
+      display: grid;
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      gap: 28px;
+      align-items: center;
+      background: var(--wk-tint, #F6EFE2);
+      border-radius: 28px;
+      padding: 22px 28px;
       overflow: hidden;
-      flex-shrink: 0;
-      border: 1px solid rgba(182, 134, 44, 0.35);
-      background: #F4EDE2;
+      border: 1.5px solid var(--hairline);
+      box-shadow: var(--shadow-card);
     }
-    .wk-flavor-guide-thumb img {
+    body[data-wk-theme="christmas"] .wk-showcase-row {
+      border: 1.5px solid rgba(182, 134, 44, 0.34);
+    }
+    .wk-showcase-row.is-flip .wk-showcase-media {
+      order: 2;
+    }
+    .wk-showcase-media {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wk-showcase-plate {
+      width: min(260px, 100%);
+      aspect-ratio: 1 / 1;
+      margin: 0 auto;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #F4EDE2;
+      border: 4px solid #FFFFFF;
+      box-shadow: 0 18px 36px rgba(60, 40, 20, 0.18);
+      transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .wk-showcase-plate img {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: 50% 68%;
-      transform: scale(1.16);
+      object-position: 50% 62%;
+      transform: scale(1.32);
       display: block;
     }
-    .wk-flavor-guide-name {
+    @media (hover: hover) {
+      .wk-showcase-row:hover .wk-showcase-plate {
+        transform: rotate(-8deg) scale(1.03);
+      }
+      .wk-showcase-row.is-flip:hover .wk-showcase-plate {
+        transform: rotate(8deg) scale(1.03);
+      }
+    }
+    .wk-showcase-copy {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+    }
+    .wk-showcase-num {
       font-family: var(--font-serif);
-      font-size: 0.96rem;
+      font-style: italic;
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--clay);
+      line-height: 1;
+    }
+    .wk-showcase-name {
+      font-family: var(--font-serif);
+      font-size: clamp(1.35rem, 2.3vw, 1.65rem);
       font-weight: 600;
       color: var(--forest);
-      margin: 0 0 4px;
-      line-height: 1.2;
-    }
-    .wk-flavor-guide-desc {
       margin: 0;
-      font-size: 0.81rem;
-      line-height: 1.48;
-      color: var(--color-text-muted);
+      line-height: 1.15;
+    }
+    .wk-showcase-desc {
+      margin: 0;
+      font-size: 0.95rem;
+      line-height: 1.6;
+      color: var(--color-text-cocoa);
+      max-width: 52ch;
+    }
+    .wk-showcase-cta {
+      margin-top: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--forest);
+      color: var(--cream);
+      border: 1.5px solid var(--forest);
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+    .wk-showcase-cta:hover {
+      background: var(--clay);
+      border-color: var(--clay);
+      transform: translateY(-1px);
+    }
+    @media (max-width: 720px) {
+      .wk-showcase-row {
+        grid-template-columns: 1fr;
+        gap: 16px;
+        padding: 18px;
+        border-radius: 22px;
+        text-align: center;
+      }
+      .wk-showcase-row.is-flip .wk-showcase-media {
+        order: 0;
+      }
+      .wk-showcase-plate {
+        width: 190px;
+      }
+      .wk-showcase-copy {
+        align-items: center;
+      }
+      .wk-showcase-desc {
+        font-size: 0.9rem;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes wkTokenPop {
+        0% { transform: scale(1); }
+        40% { transform: scale(1.07); }
+        100% { transform: scale(1); }
+      }
+      @keyframes wkDotFill {
+        from { transform: scale(0.4); }
+        to { transform: scale(1); }
+      }
+      @keyframes wkPulseRing {
+        0% { box-shadow: 0 0 0 0 rgba(158, 34, 40, 0.45); }
+        100% { box-shadow: 0 0 0 12px rgba(158, 34, 40, 0); }
+      }
+      .wk-box-token.just-added {
+        animation: wkTokenPop 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .wk-box-pdot.on.just-filled {
+        animation: wkDotFill 0.3s ease-out;
+      }
+      .wk-box-token.pulse {
+        animation: wkPulseRing 1s ease-out 2;
+      }
+      .wk-box-card.box-full .wk-box-cta:not(:disabled) {
+        animation: wkTokenPop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+      }
     }
     .wk-flavor-modal-backdrop {
       position: fixed;
@@ -2153,16 +2250,20 @@
         <div class="wk-meta-bar" id="wk-meta-bar"></div>
       </section>
 
-      <!-- Live Drop Items -->
-      <section id="wk-items-section" style="display:none;">
-        <div id="wk-items-grid" class="wk-items-grid"></div>
-      </section>
-
       <!-- Cookie Box 3-Step Strip (shown only for drops containing cookie_box items) -->
       <section id="wk-box-steps" class="wk-box-steps" style="display:none;">
         <div class="wk-box-step"><b data-en="1. Pick" data-es="1. Elige">1. Pick</b><span data-en="Tap flavors — repeats welcome" data-es="Toca los sabores — repetir está permitido">Tap flavors — repeats welcome</span></div>
         <div class="wk-box-step"><b data-en="2. We Bake" data-es="2. Horneamos">2. We Bake</b><span data-en="Fresh the day before pickup" data-es="Fresco el día antes de la recogida">Fresh the day before pickup</span></div>
         <div class="wk-box-step"><b data-en="3. Enjoy" data-es="3. Disfruta">3. Enjoy</b><span data-en="Holland pickup or door delivery" data-es="Recogida en Holland o entrega a domicilio">Holland pickup or door delivery</span></div>
+      </section>
+
+      <!-- Crumbl-style Cookie Flavor Showcase (top of page for cookie_box drops) -->
+      <section id="wk-flavor-showcase" class="wk-showcase" style="display:none;"></section>
+
+      <!-- Live Drop Items -->
+      <section id="wk-items-section" style="display:none;">
+        <div id="wk-build-head" class="wk-section-head" style="display:none;"></div>
+        <div id="wk-items-grid" class="wk-items-grid"></div>
       </section>
 
       <!-- Real Customer Reviews (hidden until published reviews exist in Dashboard) -->
@@ -2468,6 +2569,11 @@
     let paymentActive = true;
     let paypalRendered = false;
     let countdownTimer = null;
+    let showcaseTriggers = [];
+    let showcaseTweens = [];
+    let showcaseBuiltForDropId = null;
+    let animatedBoxesForDropId = null;
+    let lastAddedToken = null;
     let confirmingOrderReturn = false;
     const trackedPageViews = new Set();
     const trackedCartItems = new Set();
@@ -2601,7 +2707,9 @@
       if (next <= 0) delete draft[flavorId];
       else draft[flavorId] = next;
       boxDrafts[itemId] = draft;
+      lastAddedToken = (delta > 0 && next > cur) ? `${itemId}|${flavorId}` : null;
       renderItems();
+      lastAddedToken = null;
     }
 
     function addBoxToCart(itemId) {
@@ -2878,7 +2986,8 @@
         const canAdd = isLive && !soldOut && !atLimit && picked < boxSize;
         const tokenClick = canAdd ? `onclick="adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1)"` : '';
         const tokenKey = canAdd ? `onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1);}"` : '';
-        const tokenCls = `wk-box-token${fqty > 0 ? ' sel' : ''}${(!isLive || soldOut || atLimit) ? ' disabled' : ''}`;
+        const justAdded = lastAddedToken === `${it.id}|${fl.id}`;
+        const tokenCls = `wk-box-token${fqty > 0 ? ' sel' : ''}${justAdded ? ' just-added' : ''}${(!isLive || soldOut || atLimit) ? ' disabled' : ''}`;
         const infoBtnHtml = fdesc
           ? `<button type="button" class="wk-box-info-btn" aria-label="${escapeHtml((currentLang === 'es' ? 'Descripción de ' : 'About ') + fname)}" onclick="event.stopPropagation();openFlavorModal('${escapeHtml(fl.id)}')">i</button>`
           : '';
@@ -2891,7 +3000,7 @@
              </div>`
           : `<div class="wk-box-shint">${escapeHtml(currentLang === 'es' ? '+ Agregar' : '+ Add')}</div>`;
         return `
-          <div class="${tokenCls}" role="button" tabindex="${canAdd ? '0' : '-1'}" ${tokenClick} ${tokenKey}>
+          <div class="${tokenCls}" data-flavor-id="${escapeHtml(fl.id)}" role="button" tabindex="${canAdd ? '0' : '-1'}" ${tokenClick} ${tokenKey}>
             <div class="wk-box-media">
               ${mediaInner}
               ${infoBtnHtml}
@@ -2904,9 +3013,12 @@
           </div>`;
       }).join('');
 
-      const dotsHtml = Array.from({ length: boxSize }, (_, i) =>
-        `<span class="wk-box-pdot${i < picked ? ' on' : ''}"></span>`
-      ).join('');
+      const itemJustAdded = Boolean(lastAddedToken && lastAddedToken.startsWith(`${it.id}|`));
+      const dotsHtml = Array.from({ length: boxSize }, (_, i) => {
+        const on = i < picked;
+        const justFilled = itemJustAdded && i === picked - 1;
+        return `<span class="wk-box-pdot${on ? ' on' : ''}${justFilled ? ' just-filled' : ''}"></span>`;
+      }).join('');
       const progText = currentLang === 'es'
         ? `${picked} de ${boxSize} elegidas${isFull ? ' ✓' : ''}`
         : `${picked} of ${boxSize} picked${isFull ? ' ✓' : ''}`;
@@ -2931,7 +3043,7 @@
       }
 
       return `
-        <article class="wk-box-card${isPop ? ' pop' : ''}${soldOut ? ' is-soldout' : ''}" data-item-id="${escapeHtml(it.id)}">
+        <article class="wk-box-card${isPop ? ' pop' : ''}${isFull ? ' box-full' : ''}${soldOut ? ' is-soldout' : ''}" data-item-id="${escapeHtml(it.id)}">
           ${ribbonHtml}
           <div class="wk-box-head">
             <div style="min-width:0;">
@@ -3038,47 +3150,160 @@
       if (e.key === 'Escape') closeFlavorModal();
     });
 
-    function buildFlavorGuideHtml(items) {
+    const SHOWCASE_TINTS = ['#DDF1EC', '#DCE8F6', '#DCEEEC', '#F9E0DA', '#ECE1F2', '#F8F0D3'];
+
+    function killShowcaseMotion() {
+      showcaseTweens.forEach(tw => { try { tw && tw.kill(); } catch {} });
+      showcaseTweens = [];
+      showcaseTriggers.forEach(t => { try { t && t.kill(); } catch {} });
+      showcaseTriggers = [];
+    }
+
+    function initShowcaseMotion() {
+      if (!document.documentElement.classList.contains('js-motion')) return;
+      if (typeof window.gsap === 'undefined' || typeof window.ScrollTrigger === 'undefined') return;
+      const rows = document.querySelectorAll('#wk-flavor-showcase .wk-showcase-row');
+      rows.forEach(row => {
+        const plate = row.querySelector('.wk-showcase-plate');
+        const copy = row.querySelector('.wk-showcase-copy');
+        const img = plate && plate.querySelector('img');
+        const dir = row.classList.contains('is-flip') ? 1 : -1;
+        if (plate && copy) {
+          const tl = gsap.timeline({
+            scrollTrigger: { trigger: row, start: 'top 85%', once: true },
+          });
+          tl.fromTo(
+            plate,
+            { rotate: dir * 70, scale: 0.7, autoAlpha: 0, x: dir * 40 },
+            { rotate: 0, scale: 1, autoAlpha: 1, x: 0, duration: 0.9, ease: 'back.out(1.4)', clearProps: 'transform' }
+          ).fromTo(
+            copy.children,
+            { y: 22, autoAlpha: 0 },
+            { y: 0, autoAlpha: 1, duration: 0.6, stagger: 0.08, ease: 'power2.out', clearProps: 'transform' },
+            '-=0.5'
+          );
+          showcaseTweens.push(tl);
+          if (tl.scrollTrigger) showcaseTriggers.push(tl.scrollTrigger);
+        }
+        if (img) {
+          gsap.set(img, { scale: 1.32 });
+          const spin = gsap.to(img, {
+            rotate: dir * -18,
+            ease: 'none',
+            scrollTrigger: { trigger: row, start: 'top bottom', end: 'bottom top', scrub: 0.6 },
+          });
+          showcaseTweens.push(spin);
+          if (spin.scrollTrigger) showcaseTriggers.push(spin.scrollTrigger);
+        }
+      });
+      try { ScrollTrigger.refresh(); } catch {}
+    }
+
+    function jumpToFlavor(flavorId) {
+      const grid = document.getElementById('wk-items-grid');
+      if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setTimeout(() => {
+        const escId = (window.CSS && typeof CSS.escape === 'function')
+          ? CSS.escape(String(flavorId))
+          : String(flavorId).replace(/["\\]/g, '\\$&');
+        document.querySelectorAll(`.wk-box-token[data-flavor-id="${escId}"]`).forEach(el => {
+          el.classList.remove('pulse');
+          void el.offsetWidth;
+          el.classList.add('pulse');
+          setTimeout(() => el.classList.remove('pulse'), 2100);
+        });
+      }, 550);
+    }
+
+    function renderFlavorShowcase(items) {
+      const section = document.getElementById('wk-flavor-showcase');
+      if (!section) return;
       const seen = new Set();
       const described = [];
       for (const it of items || []) {
         if (it.item_type !== 'cookie_box' || !Array.isArray(it.flavors)) continue;
         for (const fl of it.flavors) {
           if (!fl || seen.has(fl.id)) continue;
-          const desc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
+          const desc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || fl.description_es || '');
           if (!desc) continue;
           seen.add(fl.id);
           described.push(fl);
         }
       }
-      if (!described.length) return '';
-      const heading = currentLang === 'es' ? 'Conoce los Sabores' : 'Meet the Flavors';
+      if (!described.length) {
+        killShowcaseMotion();
+        showcaseBuiltForDropId = null;
+        section.style.display = 'none';
+        section.innerHTML = '';
+        return;
+      }
+      const eyebrow = currentLang === 'es' ? 'Paso 1 · Conoce las galletas' : 'Step 1 · Meet the cookies';
+      const title = currentLang === 'es' ? 'Conoce las Galletas' : 'Meet the Cookies';
       const sub = currentLang === 'es'
-        ? 'Toca la "i" en cualquier galleta arriba para ver su historia'
-        : 'Tap any cookie above to add it — repeats welcome!';
-      const cards = described.map(fl => {
+        ? `${described.length} galletas Coquí, horneadas frescas. Mezcla y combina en caja de 4 o 6.`
+        : `${described.length} Coqui cookies, baked fresh. Mix & match any in a box of 4 or 6.`;
+      const ctaLabel = currentLang === 'es' ? 'Agregar a una caja ↓' : 'Add to a box ↓';
+
+      // On language toggle (same drop already rendered), update text in place so ScrollTriggers stay intact.
+      const existingKey = currentDrop?.id ? `${currentDrop.id}:${described.map(f => f.id).join(',')}` : null;
+      if (existingKey && showcaseBuiltForDropId === existingKey && section.querySelectorAll('.wk-showcase-row').length === described.length) {
+        const ebEl = section.querySelector('.wk-eyebrow');
+        const ttEl = section.querySelector('.wk-section-title');
+        const sbEl = section.querySelector('.wk-section-sub');
+        if (ebEl) ebEl.textContent = eyebrow;
+        if (ttEl) ttEl.textContent = title;
+        if (sbEl) sbEl.textContent = sub;
+        section.querySelectorAll('.wk-showcase-row').forEach((row, idx) => {
+          const fl = described[idx];
+          if (!fl) return;
+          const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
+          const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || fl.description_es || '');
+          const nmEl = row.querySelector('.wk-showcase-name');
+          const dsEl = row.querySelector('.wk-showcase-desc');
+          const ctEl = row.querySelector('.wk-showcase-cta');
+          const imEl = row.querySelector('img');
+          if (nmEl) nmEl.textContent = fname;
+          if (dsEl) dsEl.textContent = fdesc;
+          if (ctEl) ctEl.textContent = ctaLabel;
+          if (imEl) imEl.alt = fname;
+        });
+        section.style.display = 'block';
+        return;
+      }
+
+      killShowcaseMotion();
+      const rowsHtml = described.map((fl, idx) => {
         const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
-        const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
-        const thumb = fl.image_url
-          ? `<div class="wk-flavor-guide-thumb"><img src="${escapeHtml(fl.image_url)}" alt="${escapeHtml(fname)}" loading="lazy" /></div>`
+        const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || fl.description_es || '');
+        const num = String(idx + 1).padStart(2, '0');
+        const tint = SHOWCASE_TINTS[idx % SHOWCASE_TINTS.length];
+        const flip = idx % 2 === 1 ? ' is-flip' : '';
+        const plateInner = fl.image_url
+          ? `<img src="${escapeHtml(fl.image_url)}" alt="${escapeHtml(fname)}" loading="lazy" />`
           : '';
         return `
-          <div class="wk-flavor-guide-card">
-            ${thumb}
-            <div style="min-width:0;">
-              <h3 class="wk-flavor-guide-name">${escapeHtml(fname)}</h3>
-              <p class="wk-flavor-guide-desc">${escapeHtml(fdesc)}</p>
+          <article class="wk-showcase-row${flip}" style="--wk-tint:${tint};">
+            <div class="wk-showcase-media">
+              <div class="wk-showcase-plate">${plateInner}</div>
             </div>
-          </div>`;
+            <div class="wk-showcase-copy">
+              <span class="wk-showcase-num">${num}</span>
+              <h3 class="wk-showcase-name">${escapeHtml(fname)}</h3>
+              <p class="wk-showcase-desc">${escapeHtml(fdesc)}</p>
+              <button type="button" class="wk-showcase-cta" onclick="jumpToFlavor('${escapeHtml(fl.id)}')">${escapeHtml(ctaLabel)}</button>
+            </div>
+          </article>`;
       }).join('');
-      return `
-        <section class="wk-flavor-guide" aria-label="${escapeHtml(heading)}">
-          <div class="wk-flavor-guide-head">
-            <h2 class="wk-flavor-guide-title">${escapeHtml(heading)}</h2>
-            <span class="wk-flavor-guide-sub">${escapeHtml(sub)}</span>
-          </div>
-          <div class="wk-flavor-guide-grid">${cards}</div>
-        </section>`;
+      section.innerHTML = `
+        <div class="wk-section-head">
+          <span class="wk-eyebrow">${escapeHtml(eyebrow)}</span>
+          <h2 class="wk-section-title">${escapeHtml(title)}</h2>
+          <p class="wk-section-sub">${escapeHtml(sub)}</p>
+        </div>
+        <div class="wk-showcase-list">${rowsHtml}</div>`;
+      section.style.display = 'block';
+      showcaseBuiltForDropId = existingKey;
+      initShowcaseMotion();
     }
 
     function renderItems() {
@@ -3096,8 +3321,7 @@
           otherCards.push(renderNonBoxItem(it, isLive));
         }
       }
-      const guideHtml = boxCards.length ? buildFlavorGuideHtml(dropItems) : '';
-      grid.innerHTML = boxCards.join('') + guideHtml + otherCards.join('');
+      grid.innerHTML = boxCards.join('') + otherCards.join('');
     }
 
     function renderNonBoxItem(it, isLive) {
@@ -3929,11 +4153,51 @@
         metaBar.innerHTML = `<span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>`;
       }
 
+      const buildHead = document.getElementById('wk-build-head');
+      if (hasBoxes && buildHead) {
+        const bEyebrow = currentLang === 'es' ? 'Paso 2 · Arma tu caja' : 'Step 2 · Build your box';
+        const bTitle = currentLang === 'es' ? 'Elige tus Galletas' : 'Pick Your Cookies';
+        const bSub = currentLang === 'es'
+          ? 'Toca una galleta para agregarla — repetir está permitido. Toca ⓘ para ver detalles.'
+          : 'Tap a cookie to add it — repeats welcome. Tap ⓘ for details.';
+        buildHead.innerHTML = `
+          <span class="wk-eyebrow">${escapeHtml(bEyebrow)}</span>
+          <h2 class="wk-section-title">${escapeHtml(bTitle)}</h2>
+          <p class="wk-section-sub">${escapeHtml(bSub)}</p>`;
+        buildHead.style.display = 'block';
+      } else if (buildHead) {
+        buildHead.style.display = 'none';
+        buildHead.innerHTML = '';
+      }
+
       if ((currentDrop.items || []).length > 0) {
         itemsSec.style.display = 'block';
         renderItems();
+        if (hasBoxes) {
+          renderFlavorShowcase(currentDrop.items);
+          if (
+            animatedBoxesForDropId !== currentDrop.id &&
+            document.documentElement.classList.contains('js-motion') &&
+            typeof window.gsap !== 'undefined' &&
+            typeof window.ScrollTrigger !== 'undefined'
+          ) {
+            animatedBoxesForDropId = currentDrop.id;
+            gsap.from('#wk-items-grid .wk-box-card, #wk-items-grid .wk-pack-strip', {
+              y: 24,
+              autoAlpha: 0,
+              stagger: 0.1,
+              duration: 0.7,
+              clearProps: 'all',
+              scrollTrigger: { trigger: '#wk-items-grid', start: 'top 85%', once: true },
+            });
+            try { ScrollTrigger.refresh(); } catch {}
+          }
+        } else {
+          renderFlavorShowcase([]);
+        }
       } else {
         itemsSec.style.display = 'none';
+        renderFlavorShowcase([]);
       }
 
       if (state === 'live') {
