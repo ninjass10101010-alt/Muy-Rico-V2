@@ -260,6 +260,8 @@ export function sanitizeFlavors(raw) {
     const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '';
     const monogram = String(entry.monogram || '').trim().slice(0, 4);
     const imageUrl = entry.image_url ? String(entry.image_url).trim() : null;
+    const descriptionEn = entry.description_en ? String(entry.description_en).trim() : '';
+    const descriptionEs = entry.description_es ? String(entry.description_es).trim() : descriptionEn;
     const costCents = Math.max(0, Math.round(Number(entry.cost_cents) || 0));
     out.push({
       id,
@@ -268,6 +270,8 @@ export function sanitizeFlavors(raw) {
       color,
       monogram,
       image_url: imageUrl || null,
+      ...(descriptionEn ? { description_en: descriptionEn } : {}),
+      ...(descriptionEs ? { description_es: descriptionEs } : {}),
       cost_cents: costCents,
     });
   }

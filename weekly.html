@@ -1506,6 +1506,197 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
       z-index: 2;
     }
+    .wk-box-info-btn {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid rgba(21, 58, 43, 0.25);
+      background: rgba(255, 253, 249, 0.92);
+      color: var(--forest);
+      font-family: Georgia, serif;
+      font-style: italic;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+      z-index: 2;
+      transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .wk-box-info-btn:hover {
+      background: var(--forest);
+      color: #FFFDF7;
+      transform: scale(1.06);
+    }
+    .wk-flavor-guide {
+      grid-column: 1 / -1;
+      background: var(--paper);
+      border: 1.5px solid var(--hairline);
+      border-radius: var(--r-widget);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+    }
+    body[data-wk-theme="christmas"] .wk-flavor-guide {
+      background: #FFFDF9;
+      border-color: rgba(182, 134, 44, 0.34);
+    }
+    .wk-flavor-guide-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .wk-flavor-guide-title {
+      font-family: var(--font-serif);
+      font-size: 1.28rem;
+      font-weight: 600;
+      color: var(--forest);
+      margin: 0;
+    }
+    .wk-flavor-guide-sub {
+      font-size: 0.78rem;
+      color: var(--color-text-muted);
+      font-weight: 600;
+    }
+    .wk-flavor-guide-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 900px) {
+      .wk-flavor-guide-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 560px) {
+      .wk-flavor-guide-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .wk-flavor-guide-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      background: var(--cream);
+      border: 1px solid var(--hairline);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    body[data-wk-theme="christmas"] .wk-flavor-guide-card {
+      background: #FBF7EF;
+      border-color: rgba(182, 134, 44, 0.28);
+    }
+    .wk-flavor-guide-thumb {
+      width: 60px;
+      height: 60px;
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid rgba(182, 134, 44, 0.35);
+      background: #F4EDE2;
+    }
+    .wk-flavor-guide-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 68%;
+      transform: scale(1.16);
+      display: block;
+    }
+    .wk-flavor-guide-name {
+      font-family: var(--font-serif);
+      font-size: 0.96rem;
+      font-weight: 600;
+      color: var(--forest);
+      margin: 0 0 4px;
+      line-height: 1.2;
+    }
+    .wk-flavor-guide-desc {
+      margin: 0;
+      font-size: 0.81rem;
+      line-height: 1.48;
+      color: var(--color-text-muted);
+    }
+    .wk-flavor-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(15, 25, 20, 0.56);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .wk-flavor-modal {
+      width: 100%;
+      max-width: 420px;
+      background: #FFFDF9;
+      border: 1.5px solid rgba(182, 134, 44, 0.55);
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+      position: relative;
+    }
+    .wk-flavor-modal-media {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #F4EDE2;
+      overflow: hidden;
+      position: relative;
+    }
+    .wk-flavor-modal-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 66%;
+      display: block;
+    }
+    .wk-flavor-modal-close {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(21, 58, 43, 0.2);
+      background: rgba(255, 253, 249, 0.94);
+      color: var(--forest);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+      z-index: 2;
+    }
+    .wk-flavor-modal-body {
+      padding: 18px 20px 20px;
+    }
+    .wk-flavor-modal-title {
+      font-family: var(--font-serif);
+      font-size: 1.4rem;
+      font-weight: 600;
+      color: var(--forest);
+      margin: 0 0 8px;
+      line-height: 1.18;
+    }
+    .wk-flavor-modal-desc {
+      margin: 0;
+      font-size: 0.94rem;
+      line-height: 1.58;
+      color: var(--color-text-cocoa);
+    }
     body[data-wk-theme="christmas"] .wk-box-countbadge {
       background: var(--clay);
     }
@@ -2674,6 +2865,7 @@
 
       const tokensHtml = flavors.map(fl => {
         const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
+        const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
         const fqty = Number(draft[fl.id]) || 0;
         const bg = /^#[0-9a-fA-F]{6}$/.test(fl.color || '') ? fl.color : '#B5793B';
         const fg = isLightHexColor(bg) ? '#5B3A29' : '#FFFFFF';
@@ -2687,6 +2879,9 @@
         const tokenClick = canAdd ? `onclick="adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1)"` : '';
         const tokenKey = canAdd ? `onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1);}"` : '';
         const tokenCls = `wk-box-token${fqty > 0 ? ' sel' : ''}${(!isLive || soldOut || atLimit) ? ' disabled' : ''}`;
+        const infoBtnHtml = fdesc
+          ? `<button type="button" class="wk-box-info-btn" aria-label="${escapeHtml((currentLang === 'es' ? 'Descripción de ' : 'About ') + fname)}" onclick="event.stopPropagation();openFlavorModal('${escapeHtml(fl.id)}')">i</button>`
+          : '';
         const badgeHtml = fqty > 0 ? `<div class="wk-box-countbadge">×${fqty}</div>` : '';
         const bottomHtml = fqty > 0
           ? `<div class="wk-box-stepper">
@@ -2699,6 +2894,7 @@
           <div class="${tokenCls}" role="button" tabindex="${canAdd ? '0' : '-1'}" ${tokenClick} ${tokenKey}>
             <div class="wk-box-media">
               ${mediaInner}
+              ${infoBtnHtml}
               ${badgeHtml}
             </div>
             <div class="wk-box-token-body">
@@ -2799,14 +2995,113 @@
         </article>`;
     }
 
+    function findUniqueFlavorById(flavorId) {
+      if (!currentDrop?.items) return null;
+      for (const it of currentDrop.items) {
+        if (it.item_type !== 'cookie_box' || !Array.isArray(it.flavors)) continue;
+        const found = it.flavors.find(f => String(f.id) === String(flavorId));
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function closeFlavorModal() {
+      document.getElementById('wk-flavor-modal-backdrop')?.remove();
+    }
+
+    function openFlavorModal(flavorId) {
+      const fl = findUniqueFlavorById(flavorId);
+      if (!fl) return;
+      closeFlavorModal();
+      const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
+      const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
+      const backdrop = document.createElement('div');
+      backdrop.id = 'wk-flavor-modal-backdrop';
+      backdrop.className = 'wk-flavor-modal-backdrop';
+      backdrop.setAttribute('role', 'dialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.setAttribute('aria-label', fname);
+      backdrop.onclick = (e) => { if (e.target === backdrop) closeFlavorModal(); };
+      backdrop.innerHTML = `
+        <div class="wk-flavor-modal">
+          <button type="button" class="wk-flavor-modal-close" aria-label="${currentLang === 'es' ? 'Cerrar' : 'Close'}" onclick="closeFlavorModal()">×</button>
+          ${fl.image_url ? `<div class="wk-flavor-modal-media"><img src="${escapeHtml(fl.image_url)}" alt="${escapeHtml(fname)}" /></div>` : ''}
+          <div class="wk-flavor-modal-body">
+            <h3 class="wk-flavor-modal-title">${escapeHtml(fname)}</h3>
+            <p class="wk-flavor-modal-desc">${escapeHtml(fdesc)}</p>
+          </div>
+        </div>`;
+      document.body.appendChild(backdrop);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeFlavorModal();
+    });
+
+    function buildFlavorGuideHtml(items) {
+      const seen = new Set();
+      const described = [];
+      for (const it of items || []) {
+        if (it.item_type !== 'cookie_box' || !Array.isArray(it.flavors)) continue;
+        for (const fl of it.flavors) {
+          if (!fl || seen.has(fl.id)) continue;
+          const desc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
+          if (!desc) continue;
+          seen.add(fl.id);
+          described.push(fl);
+        }
+      }
+      if (!described.length) return '';
+      const heading = currentLang === 'es' ? 'Conoce los Sabores' : 'Meet the Flavors';
+      const sub = currentLang === 'es'
+        ? 'Toca la "i" en cualquier galleta arriba para ver su historia'
+        : 'Tap any cookie above to add it — repeats welcome!';
+      const cards = described.map(fl => {
+        const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
+        const fdesc = currentLang === 'es' ? (fl.description_es || fl.description_en || '') : (fl.description_en || '');
+        const thumb = fl.image_url
+          ? `<div class="wk-flavor-guide-thumb"><img src="${escapeHtml(fl.image_url)}" alt="${escapeHtml(fname)}" loading="lazy" /></div>`
+          : '';
+        return `
+          <div class="wk-flavor-guide-card">
+            ${thumb}
+            <div style="min-width:0;">
+              <h3 class="wk-flavor-guide-name">${escapeHtml(fname)}</h3>
+              <p class="wk-flavor-guide-desc">${escapeHtml(fdesc)}</p>
+            </div>
+          </div>`;
+      }).join('');
+      return `
+        <section class="wk-flavor-guide" aria-label="${escapeHtml(heading)}">
+          <div class="wk-flavor-guide-head">
+            <h2 class="wk-flavor-guide-title">${escapeHtml(heading)}</h2>
+            <span class="wk-flavor-guide-sub">${escapeHtml(sub)}</span>
+          </div>
+          <div class="wk-flavor-guide-grid">${cards}</div>
+        </section>`;
+    }
+
     function renderItems() {
       const grid = document.getElementById('wk-items-grid');
       if (!grid || !currentDrop) return;
       const isLive = currentDrop.state === 'live';
+      const dropItems = currentDrop.items || [];
+      const boxCards = [];
+      const otherCards = [];
 
-      grid.innerHTML = (currentDrop.items || []).map(it => {
-        if (it.item_type === 'cookie_box') return renderCookieBoxCard(it);
-        if (Array.isArray(it.packs) && it.packs.length > 0) return renderPackCard(it);
+      for (const it of dropItems) {
+        if (it.item_type === 'cookie_box') {
+          boxCards.push(renderCookieBoxCard(it));
+        } else {
+          otherCards.push(renderNonBoxItem(it, isLive));
+        }
+      }
+      const guideHtml = boxCards.length ? buildFlavorGuideHtml(dropItems) : '';
+      grid.innerHTML = boxCards.join('') + guideHtml + otherCards.join('');
+    }
+
+    function renderNonBoxItem(it, isLive) {
+      if (Array.isArray(it.packs) && it.packs.length > 0) return renderPackCard(it);
         const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
         const desc = currentLang === 'es' ? (it.description_es || it.description_en || '') : (it.description_en || '');
         const unit = currentLang === 'es' ? (it.unit_label_es || it.unit_label_en || '') : (it.unit_label_en || '');
@@ -2882,7 +3177,6 @@
               ${cartStrip}
             </div>
           </article>`;
-      }).join('');
     }
 
     function renderFulfillmentTabs() {

@@ -1850,6 +1850,40 @@ export default function WeeklySale() {
                                           </button>
                                         )}
                                       </div>
+                                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                        <label className={FIELD_LABEL}>
+                                          <span>Description (EN)</span>
+                                          <textarea
+                                            rows={2}
+                                            placeholder="Short cookie description (shown in Meet the Flavors & info popup)"
+                                            value={fl.description_en || ""}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              const next = flavors.map((x, i) =>
+                                                i === fIdx ? { ...x, description_en: val } : x
+                                              );
+                                              saveFlavors(next);
+                                            }}
+                                            className="w-full rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-xs text-cocoa"
+                                          />
+                                        </label>
+                                        <label className={FIELD_LABEL}>
+                                          <span>Description (ES)</span>
+                                          <textarea
+                                            rows={2}
+                                            placeholder="Descripción en español"
+                                            value={fl.description_es || ""}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              const next = flavors.map((x, i) =>
+                                                i === fIdx ? { ...x, description_es: val } : x
+                                              );
+                                              saveFlavors(next);
+                                            }}
+                                            className="w-full rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-xs text-cocoa"
+                                          />
+                                        </label>
+                                      </div>
                                       </div>
                                     ))}
                                   </div>

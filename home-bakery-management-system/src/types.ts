@@ -769,6 +769,8 @@ export interface WeeklyDropFlavor {
   color?: string;
   monogram?: string;
   image_url?: string | null;
+  description_en?: string;
+  description_es?: string;
   cost_cents?: number;
 }
 

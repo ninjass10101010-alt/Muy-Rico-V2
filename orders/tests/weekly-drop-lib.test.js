@@ -931,4 +931,25 @@ describe('draft preview tokens and optimistic concurrency conflict checks', () =
     expect(norm.drop.status).toBe('active');
     expect(norm.items).toBeNull();
   });
+
+  it('preserves per-flavor EN/ES descriptions in sanitizeFlavors and public serialization', () => {
+    const flavors = sanitizeFlavors([{
+      id: 'chocolate_chip',
+      name_en: 'Chocolate Chip Coqui',
+      name_es: 'Chocolate Chip Coquí',
+      description_en: 'The OG of cookies. Chocolate chip comfort with a touch of sea salt.',
+      description_es: 'La OG de las galletas. Consuelo de chispas de chocolate con un toque de sal marina.',
+      color: '#B5793B',
+      monogram: 'CC',
+      cost_cents: 65,
+    }]);
+    expect(flavors[0].description_en).toBe('The OG of cookies. Chocolate chip comfort with a touch of sea salt.');
+    expect(flavors[0].description_es).toBe('La OG de las galletas. Consuelo de chispas de chocolate con un toque de sal marina.');
+
+    const drop = makeDrop();
+    const item = { ...ITEMS[0], item_type: 'cookie_box', box_size: 4, flavors_json: JSON.stringify(flavors) };
+    const pub = serializePublicDrop(drop, computeDropAvailability(drop, [item], [], NOW), NOW);
+    expect(pub.items[0].flavors[0].description_en).toBe('The OG of cookies. Chocolate chip comfort with a touch of sea salt.');
+    expect(pub.items[0].flavors[0].cost_cents).toBeUndefined();
+  });
 });
