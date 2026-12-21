@@ -838,6 +838,7 @@ export interface WeeklyDrop {
   pickup_date: string;
   pickup_address_hint: string;
   pickup_address_full: string;
+  hero_image_url?: string | null;
   pickup_slots: WeeklyDropPickupSlot[];
   delivery_enabled: boolean;
   delivery_window: string;

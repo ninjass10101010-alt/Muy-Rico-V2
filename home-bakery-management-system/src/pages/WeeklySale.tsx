@@ -19,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   Truck,
+  Upload,
   Users,
   Zap,
 } from "lucide-react";
@@ -49,8 +50,10 @@ import {
   fetchWeeklyDropSubscribersApi,
   updateStorefrontModeApi,
   updateWeeklyDropApi,
+  uploadImage,
 } from "../utils/api";
 import { calcRecipeCost } from "../utils/cost";
+import { preparePhotoForUpload } from "../utils/imageUpload";
 import { formatCents } from "../utils/marketPos";
 import {
   calcWeeklyDropItemEconomics,
@@ -233,6 +236,23 @@ export default function WeeklySale() {
   const [compactItems, setCompactItems] = useState(false);
   const [editingCompact, setEditingCompact] = useState<Record<string, boolean>>({});
   const [showSpanishCopy, setShowSpanishCopy] = useState(false);
+  const [heroUploading, setHeroUploading] = useState(false);
+  const [heroError, setHeroError] = useState<string | null>(null);
+
+  const handleHeroUpload = async (file: File | undefined | null) => {
+    if (!file) return;
+    setHeroError(null);
+    setHeroUploading(true);
+    try {
+      const prepared = await preparePhotoForUpload(file, { maxDimension: 1600 });
+      const { url } = await uploadImage(prepared);
+      setDraft((d) => (d ? { ...d, hero_image_url: url } : d));
+    } catch (err) {
+      setHeroError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setHeroUploading(false);
+    }
+  };
 
   const [subTab, setSubTab] = useState<SubTab>("builder");
   const [fbLang, setFbLang] = useState<"en" | "es">("en");
@@ -1977,7 +1997,71 @@ export default function WeeklySale() {
               )}
             </div>
 
-            {/* 2C. Pickup Location */}
+            {/* 2C. Weekly Hero Photo */}
+            <div className="border-t border-sand-200 pt-5 space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-cocoa-muted">
+                Weekly Hero Photo
+              </div>
+              <p className="text-xs text-cocoa-muted">
+                16:9 landscape works best (~1600×900). It becomes this week&apos;s hero with the
+                title overlaid — like last week. Without a photo, the theme hero (or the gradient
+                on cookie-box weeks) is used.
+              </p>
+              {draft.hero_image_url ? (
+                <div className="space-y-2">
+                  <img
+                    src={draft.hero_image_url}
+                    alt="Weekly hero preview"
+                    className="aspect-[16/9] w-full rounded-xl border border-sand-200 object-cover sm:max-w-md"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, hero_image_url: null })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sand-200 px-2.5 py-1.5 text-xs font-semibold text-cocoa hover:bg-sand-50"
+                    >
+                      <Trash2 size={13} /> Remove photo
+                    </button>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sand-200 px-2.5 py-1.5 text-xs font-semibold text-palm hover:bg-sand-50">
+                      <Upload size={13} /> Replace
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={heroUploading}
+                        onChange={(e) => {
+                          void handleHeroUpload(e.target.files?.[0]);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed border-sand-200 bg-sand-50/70 px-4 py-3 text-xs font-semibold text-palm hover:bg-sand-100">
+                  <Upload size={14} />
+                  {heroUploading ? "Uploading…" : "Upload hero photo"}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={heroUploading}
+                    onChange={(e) => {
+                      void handleHeroUpload(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+              {heroUploading && (
+                <div className="text-xs text-cocoa-muted">Uploading photo…</div>
+              )}
+              {heroError && (
+                <div className="text-xs font-semibold text-red-600">{heroError}</div>
+              )}
+            </div>
+
+            {/* 2D. Pickup Location */}
             <div className="border-t border-sand-200 pt-5 space-y-4">
               <div className="text-[11px] font-bold uppercase tracking-wider text-cocoa-muted">
                 Pickup Address
