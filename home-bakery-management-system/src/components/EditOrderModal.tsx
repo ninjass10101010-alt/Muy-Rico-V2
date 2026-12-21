@@ -20,7 +20,7 @@ export default function EditOrderModal({
   const { products, apiUpdateOrder } = useStore();
   const [items, setItems] = useState<OrderItem[]>([]);
   const [discount, setDiscount] = useState(0);
-  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [priceDrafts, setPriceDrafts] = useState<string[]>([]);
   const [discountDraft, setDiscountDraft] = useState("");
   const [productPick, setProductPick] = useState("");
   const [flavorSelections, setFlavorSelections] = useState<Record<string, string>>({});
@@ -28,13 +28,13 @@ export default function EditOrderModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const itemKey = (i: OrderItem) => `${i.productId ?? ""}|${i.flavorNote ?? ""}`;
+  const itemKey = (i: OrderItem, idx: number) => `${i.productId ?? ""}|${i.flavorNote ?? ""}|${idx}`;
 
   useEffect(() => {
     if (open && order) {
       setItems(order.items.map((i) => ({ ...i })));
       setDiscount(order.discount);
-      setPriceDrafts(Object.fromEntries(order.items.map((i) => [itemKey(i), String(i.price)])));
+      setPriceDrafts(order.items.map((i) => String(i.price)));
       setDiscountDraft(String(order.discount));
       setProductPick("");
       setFlavorSelections({});
@@ -64,33 +64,42 @@ export default function EditOrderModal({
       : "");
     const packPrice = activePack ? Number(activePack.price) : p.price;
     const displayName = p.name + flavorNote;
-    setItems((prev) => {
-      const existing = prev.find((i) => itemKey(i) === `${p.id}|${flavorNote}`);
-      if (existing) {
-        return prev.map((i) =>
-          itemKey(i) === `${p.id}|${flavorNote}` ? { ...i, qty: i.qty + 1 } : i,
-        );
-      }
-      return [...prev, { productId: p.id, name: displayName, emoji: p.emoji, qty: 1, price: packPrice, flavorNote }];
-    });
+    const matchIdx = items.findIndex(
+      (i) =>
+        !(i.flavors && i.flavors.length > 0) &&
+        !i.weeklyItemId &&
+        i.productId === p.id &&
+        (i.flavorNote ?? "") === flavorNote,
+    );
+    if (matchIdx >= 0) {
+      setItems((prev) => prev.map((i, idx) => (idx === matchIdx ? { ...i, qty: i.qty + 1 } : i)));
+    } else {
+      setItems((prev) => [
+        ...prev,
+        { productId: p.id, name: displayName, emoji: p.emoji, qty: 1, price: packPrice, flavorNote },
+      ]);
+      setPriceDrafts((prev) => [...prev, String(packPrice)]);
+    }
     setFlavorSelections({});
     setPackPick("");
   }
 
-  function updateQty(key: string, delta: number) {
+  function updateQty(idx: number, delta: number) {
     setItems((prev) =>
-      prev.map((i) => (itemKey(i) === key ? { ...i, qty: Math.max(1, i.qty + delta) } : i)),
+      prev.map((i, index) => (index === idx ? { ...i, qty: Math.max(1, i.qty + delta) } : i)),
     );
   }
 
-  function updatePrice(key: string, price: number) {
+  function updatePrice(idx: number, price: number) {
     setItems((prev) =>
-      prev.map((i) => (itemKey(i) === key ? { ...i, price: Number.isFinite(price) ? Math.max(0, price) : 0 } : i)),
+      prev.map((i, index) => (index === idx ? { ...i, price: Number.isFinite(price) ? Math.max(0, price) : 0 } : i)),
     );
   }
 
-  function removeItem(key: string) {
-    setItems((prev) => (prev.length > 1 ? prev.filter((i) => itemKey(i) !== key) : prev));
+  function removeItem(idx: number) {
+    if (items.length <= 1) return;
+    setItems((prev) => prev.filter((_, index) => index !== idx));
+    setPriceDrafts((prev) => prev.filter((_, index) => index !== idx));
   }
 
   async function handleSave() {
@@ -100,6 +109,7 @@ export default function EditOrderModal({
     try {
       await apiUpdateOrder(Number(order.id), {
         items_json: items.map((i) => ({
+          ...i,
           name: i.name,
           qty: i.qty,
           price: i.price,
@@ -129,8 +139,8 @@ export default function EditOrderModal({
           )}
 
           <div className="space-y-2">
-            {items.map((item) => (
-              <div key={itemKey(item)} className="flex items-center justify-between gap-2 rounded-lg bg-sand-50 px-3 py-2">
+            {items.map((item, idx) => (
+              <div key={itemKey(item, idx)} className="flex items-center justify-between gap-2 rounded-lg bg-sand-50 px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-cocoa">
                     <ProductIcon emoji={item.emoji} imageUrl={products.find((p) => p.id === item.productId)?.image_url} size={18} /> {item.name}
@@ -138,14 +148,14 @@ export default function EditOrderModal({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => updateQty(itemKey(item), -1)}
+                    onClick={() => updateQty(idx, -1)}
                     className="rounded-md bg-white p-1 text-cocoa-muted shadow hover:bg-sand-100"
                   >
                     <Minus size={12} />
                   </button>
                   <span className="w-5 text-center text-sm">{item.qty}</span>
                   <button
-                    onClick={() => updateQty(itemKey(item), 1)}
+                    onClick={() => updateQty(idx, 1)}
                     className="rounded-md bg-white p-1 text-cocoa-muted shadow hover:bg-sand-100"
                   >
                     <Plus size={12} />
@@ -154,22 +164,28 @@ export default function EditOrderModal({
                     type="number"
                     min={0}
                     step={0.01}
-                    value={priceDrafts[itemKey(item)] ?? String(item.price)}
+                    value={priceDrafts[idx] ?? String(item.price)}
                     onChange={(e) => {
-                      const key = itemKey(item);
                       const raw = e.target.value;
-                      setPriceDrafts((d) => ({ ...d, [key]: raw }));
-                      updatePrice(key, Number(raw));
+                      setPriceDrafts((d) => {
+                        const next = [...d];
+                        next[idx] = raw;
+                        return next;
+                      });
+                      updatePrice(idx, Number(raw));
                     }}
                     onBlur={() => {
-                      const key = itemKey(item);
-                      const v = Number(priceDrafts[key] ?? String(item.price));
-                      setPriceDrafts((d) => ({ ...d, [key]: String(Number.isFinite(v) ? Math.max(0, v) : 0) }));
+                      const v = Number(priceDrafts[idx] ?? String(item.price));
+                      setPriceDrafts((d) => {
+                        const next = [...d];
+                        next[idx] = String(Number.isFinite(v) ? Math.max(0, v) : 0);
+                        return next;
+                      });
                     }}
                     className="w-20 rounded-md border border-sand-200 px-2 py-1 text-right text-sm outline-none focus:border-palm"
                   />
                   <button
-                    onClick={() => removeItem(itemKey(item))}
+                    onClick={() => removeItem(idx)}
                     disabled={items.length <= 1}
                     className="ml-1 rounded-md p-1 text-hibiscus hover:bg-hibiscus-light/10 disabled:cursor-not-allowed disabled:opacity-40"
                   >

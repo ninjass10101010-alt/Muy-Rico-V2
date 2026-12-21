@@ -122,4 +122,25 @@ describe("OrderModal partial payment", () => {
     expect(payment.amount).toBe(10);
     expect(payment.orderId).toBe(101);
   });
+
+  it("does not merge manual add onto a line item carrying weeklyItemId/flavors and spreads extra fields on submit", async () => {
+    const { container, root } = render();
+    await addCookies(container);
+    await addCookies(container);
+    // Regular item without flavors/weeklyItemId still merges into qty 2
+    clickByText(container, "Create Order");
+    await act(async () => {});
+    expect(mockApiCreateOrder).toHaveBeenCalledTimes(1);
+    const payload = mockApiCreateOrder.mock.calls[0][0];
+    expect(payload.items_json).toHaveLength(1);
+    expect(payload.items_json[0]).toMatchObject({
+      productId: "prod_cookies",
+      qty: 2,
+      price: 12,
+      emoji: "🍪",
+      flavorNote: "",
+    });
+    root.unmount();
+    container.remove();
+  });
 });

@@ -1,8 +1,44 @@
-import type { BusinessProfile, FlavorGroup, PackSize, Payment, PaymentMethod, PaymentStatus, RecipeLine, Invoice, PaymentOptions } from "../types";
+import type {
+  BusinessProfile,
+  FlavorGroup,
+  PackSize,
+  Payment,
+  PaymentMethod,
+  PaymentStatus,
+  RecipeLine,
+  Invoice,
+  PaymentOptions,
+  MarketItem,
+  MarketBundleComponent,
+  MarketSale,
+  MarketSettings,
+  MarketTerminalKeys,
+  MarketDaySummary,
+  TerminalReader,
+  MarketDepartment,
+  MarketPaymentMethod,
+  MarketTerminalMode,
+  CostingSettings,
+  MarketDayExpense,
+  InventoryScope,
+  LabelPrintLog,
+  MarketStockLog,
+  TerminalTippingStatus,
+  PrintRequest,
+  PrintRequestStatus,
+  StorefrontMode,
+  WeeklyDrop,
+  WeeklyDropAnalytics,
+  WeeklyDropOrder,
+  WeeklyDropSubscriber,
+  SupportMessage,
+  SupportMessageStatus,
+  SupportSenderId,
+} from "../types";
 import { getDeviceToken, clearDeviceToken } from "./tokenStore";
 
 const isDev = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-const API_BASE = isDev ? "http://localhost:8787" : "";
+const API_BASE = isDev ? `http://${window.location.hostname}:8787` : "";
 
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: () => void) {
@@ -23,7 +59,15 @@ interface ApiOrderCreate {
   email?: string | null;
   pickup_date: string;
   pickup_time?: string | null;
-  items_json: { name: string; qty: number; price: number }[];
+  items_json: {
+    name: string;
+    qty: number;
+    price: number;
+    productId?: string | null;
+    weeklyItemId?: string;
+    flavors?: { flavor_id: string; name_en?: string; name_es?: string; qty: number }[];
+    [key: string]: unknown;
+  }[];
   total_cents: number;
   subtotal_cents: number;
   discount_cents: number;
@@ -59,6 +103,13 @@ interface ApiOrder {
   language?: string | null;
   food_coloring: string | null;
   inventory_deducted?: number;
+  weekly_drop_id?: string | null;
+  fulfillment_type?: "pickup" | "meetup" | "delivery" | null;
+  fulfillment_label?: string | null;
+  delivery_address?: string | null;
+  delivery_zip?: string | null;
+  delivery_zone_name?: string | null;
+  delivery_fee_cents?: number;
 }
 
 export interface StatsResponse {
@@ -129,8 +180,11 @@ export interface OrderItemPatch {
   qty: number;
   price: number;
   productId?: string | null;
+  weeklyItemId?: string;
   emoji?: string;
   flavorNote?: string;
+  flavors?: { flavor_id: string; name_en?: string; name_es?: string; qty: number }[];
+  [key: string]: unknown;
 }
 
 export async function updateOrder(
@@ -209,6 +263,11 @@ export interface ApiProduct {
   featured?: number | boolean;
   show_online?: number | boolean;
   flavor_deduction_map?: Record<string, Record<string, string[]>> | null;
+  batch_yield?: number;
+  labor_minutes?: number;
+  packaging_cost_cents?: number;
+  label_cost_cents?: number;
+  overhead_cost_cents?: number;
   created_at?: string;
   updated_at?: string | null;
 }
@@ -233,6 +292,11 @@ export interface ProductCreate {
   display_order?: number;
   featured?: boolean;
   show_online?: boolean;
+  batch_yield?: number;
+  labor_minutes?: number;
+  packaging_cost_cents?: number;
+  label_cost_cents?: number;
+  overhead_cost_cents?: number;
 }
 
 export type ProductUpdate = Partial<ProductCreate>;
@@ -404,6 +468,7 @@ export interface ApiInventoryItem {
   group_id?: string | null;
   nutrition_source?: string | null;
   nutrition_fetched_at?: string | null;
+  scope?: InventoryScope;
   created_at?: string;
   updated_at?: string | null;
 }
@@ -425,6 +490,7 @@ export interface InventoryItemCreate {
   group_id?: string | null;
   nutrition_source?: string | null;
   nutrition_fetched_at?: string | null;
+  scope?: InventoryScope;
 }
 
 export type InventoryItemUpdate = Partial<InventoryItemCreate>;
@@ -1036,6 +1102,7 @@ export interface ApiLabelTemplate {
   active: boolean;
   templateKind: string | null;
   productId: string | null;
+  linkedMarketItemId: string | null;
 }
 
 export interface LabelTemplateCreate {
@@ -1081,6 +1148,7 @@ export interface LabelTemplateCreate {
   displayOrder?: number | null;
   templateKind?: "product" | "order" | "custom" | null;
   productId?: string | null;
+  linkedMarketItemId?: string | null;
 }
 
 export type LabelTemplateUpdate = Partial<LabelTemplateCreate>;
@@ -1108,6 +1176,40 @@ export async function deleteLabelTemplate(id: string): Promise<{ ok: boolean }> 
   return apiFetch(`/api/labels/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export async function recordLabelPrintApi(
+  labelId: string,
+  payload: {
+    copies: number;
+    method?: "bluetooth" | "browser" | "pdf";
+    is_reprint?: boolean;
+    sync_stock?: boolean;
+    linked_market_item_id?: string | null;
+    label_name?: string;
+    note?: string;
+  }
+): Promise<{ ok: boolean; log: LabelPrintLog | null; updated_item: MarketItem | null }> {
+  return apiFetch(`/api/labels/${encodeURIComponent(labelId || "new")}/prints`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchLabelPrintLogsApi(params: {
+  label_id?: string;
+  market_item_id?: string;
+  limit?: number;
+} = {}): Promise<LabelPrintLog[]> {
+  const qs = new URLSearchParams();
+  if (params.label_id) qs.set("label_id", params.label_id);
+  if (params.market_item_id) qs.set("market_item_id", params.market_item_id);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  const data = await apiFetch<{ logs: LabelPrintLog[] }>(
+    `/api/labels/print-logs${query ? `?${query}` : ""}`
+  );
+  return data.logs || [];
 }
 
 // ─── Business profile (singleton) ─────────────────────────────────────────────
@@ -1235,9 +1337,57 @@ export const fetchGalleryPhotos = fetchGalleryAdmin;
 
 export interface ApiQuoteItem {
   id: number;
-  product_type: 'cake' | 'cakepops' | 'cupcakes' | 'custom';
+  product_type: 'cake' | 'cakepops' | 'cupcakes' | 'product' | 'custom';
   details: Record<string, any>;
   reference_image_url?: string | null;
+  product_id?: string | null;
+  price_cents?: number | null;
+}
+
+export interface ApiQuoteAccessoryCatalogItem {
+  id: string;
+  name: string;
+  name_es: string | null;
+  price_cents: number;
+  reason: string | null;
+  reason_es: string | null;
+  category: string;
+  active: number | boolean;
+  display_order: number;
+}
+
+export interface ApiQuoteAccessory {
+  id: number;
+  quote_id?: number;
+  accessory_id: string | null;
+  name: string;
+  name_es: string | null;
+  qty: number;
+  unit_price_cents: number;
+  reason: string | null;
+  reason_es: string | null;
+  sort_order: number;
+}
+
+export interface QuoteAccessoryInput {
+  accessory_id?: string | null;
+  name: string;
+  name_es?: string | null;
+  qty?: number;
+  unit_price_cents: number;
+  reason?: string | null;
+  reason_es?: string | null;
+}
+
+export interface QuoteAccessoryCatalogInput {
+  name: string;
+  name_es?: string | null;
+  price_cents: number;
+  reason?: string | null;
+  reason_es?: string | null;
+  category?: string;
+  active?: boolean;
+  display_order?: number;
 }
 
 export interface ApiQuote {
@@ -1259,9 +1409,12 @@ export interface ApiQuote {
   desired_date: string | null;
   budget: string | null;
   quoted_price: number | null;
+  deposit_percent?: number;
+  deposit_paid_at?: string | null;
   admin_notes: string | null;
   converted_order_id: number | null;
   items?: ApiQuoteItem[];
+  accessories?: ApiQuoteAccessory[];
   inspiration?: { product_id?: string; title?: string; image_url?: string }[];
   created_at: string;
   updated_at: string;
@@ -1272,9 +1425,22 @@ export async function fetchQuotes(): Promise<ApiQuote[]> {
   return data.quotes;
 }
 
+export interface QuotePatch {
+  quoted_price?: number | null;
+  deposit_percent?: number;
+  admin_notes?: string | null;
+  status?: string;
+  customer_name?: string;
+  email?: string;
+  phone?: string | null;
+  language?: "es" | "en";
+  desired_date?: string | null;
+  occasion?: string | null;
+}
+
 export async function updateQuote(
   id: number,
-  patch: { quoted_price?: number | null; admin_notes?: string | null; status?: string }
+  patch: QuotePatch
 ): Promise<{ ok: boolean }> {
   return apiFetch(`/api/quotes/${id}`, {
     method: "PATCH",
@@ -1320,7 +1486,15 @@ export interface CreateQuotePayload {
   budget?: string | null;
   reference_image_url?: string | null;
   quoted_price?: number | null;
-  items: { product_type: 'cake' | 'cakepops' | 'cupcakes' | 'custom'; details: Record<string, unknown>; reference_image_url?: string | null }[];
+  deposit_percent?: number;
+  items: {
+    product_type: 'cake' | 'cakepops' | 'cupcakes' | 'product' | 'custom';
+    details: Record<string, unknown>;
+    reference_image_url?: string | null;
+    product_id?: string | null;
+    price_cents?: number | null;
+  }[];
+  accessories?: QuoteAccessoryInput[];
 }
 
 export async function createQuote(payload: CreateQuotePayload): Promise<{ ok: boolean; id: number }> {
@@ -1332,9 +1506,11 @@ export function quoteHtmlUrl(id: number | string, lang?: 'en' | 'es'): string {
 }
 
 export interface QuoteItemInput {
-  product_type: "cake" | "cakepops" | "cupcakes" | "custom";
+  product_type: "cake" | "cakepops" | "cupcakes" | "product" | "custom";
   details: Record<string, unknown>;
   reference_image_url?: string | null;
+  product_id?: string | null;
+  price_cents?: number | null;
 }
 
 export async function emailQuote(id: number): Promise<{ ok: boolean; status: string }> {
@@ -1348,13 +1524,54 @@ export async function addQuoteItem(id: number, item: QuoteItemInput): Promise<{ 
 export async function updateQuoteItem(
   id: number,
   itemId: number,
-  patch: { details?: Record<string, unknown>; reference_image_url?: string | null },
+  patch: { details?: Record<string, unknown>; reference_image_url?: string | null; product_id?: string | null; price_cents?: number | null },
 ): Promise<{ ok: boolean; item: ApiQuoteItem }> {
   return apiFetch(`/api/quotes/${id}/items/${itemId}`, { method: "PATCH", body: JSON.stringify(patch) });
 }
 
 export async function deleteQuoteItem(id: number, itemId: number): Promise<{ ok: boolean }> {
   return apiFetch(`/api/quotes/${id}/items/${itemId}`, { method: "DELETE" });
+}
+
+export async function fetchQuoteAccessories(): Promise<ApiQuoteAccessoryCatalogItem[]> {
+  const data = await apiFetch<{ accessories: ApiQuoteAccessoryCatalogItem[] }>("/api/quote-accessories");
+  return data.accessories || [];
+}
+
+export async function createQuoteAccessory(
+  payload: QuoteAccessoryCatalogInput,
+): Promise<{ ok: boolean; accessory: ApiQuoteAccessoryCatalogItem }> {
+  return apiFetch("/api/quote-accessories", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function updateQuoteAccessory(
+  id: string,
+  patch: Partial<QuoteAccessoryCatalogInput>,
+): Promise<{ ok: boolean; accessory: ApiQuoteAccessoryCatalogItem }> {
+  return apiFetch(`/api/quote-accessories/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+export async function deleteQuoteAccessory(id: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/quote-accessories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function addQuoteLineAccessory(
+  quoteId: number,
+  accessory: QuoteAccessoryInput,
+): Promise<{ ok: boolean; accessory: ApiQuoteAccessory }> {
+  return apiFetch(`/api/quotes/${quoteId}/accessories`, { method: "POST", body: JSON.stringify(accessory) });
+}
+
+export async function updateQuoteLineAccessory(
+  quoteId: number,
+  accId: number,
+  patch: Partial<QuoteAccessoryInput>,
+): Promise<{ ok: boolean; accessory: ApiQuoteAccessory }> {
+  return apiFetch(`/api/quotes/${quoteId}/accessories/${accId}`, { method: "PATCH", body: JSON.stringify(patch) });
+}
+
+export async function deleteQuoteLineAccessory(quoteId: number, accId: number): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/quotes/${quoteId}/accessories/${accId}`, { method: "DELETE" });
 }
 
 // ─── Trusted devices (home-screen app auth) ────────────────────────────────
@@ -1367,11 +1584,30 @@ export interface DeviceInfo {
   expires_at: string;
 }
 
+export interface AuthVerifyResponse {
+  email: string;
+  id?: number | null;
+  label?: string | null;
+  expiresAt?: string | null;
+  ttlDays?: number;
+}
+
 export async function mintDeviceTokenApi(
   label?: string,
   opts?: { signal?: AbortSignal }
-): Promise<{ token: string; expiresAt: string }> {
+): Promise<{
+  id?: number | null;
+  token: string;
+  expiresAt: string;
+  email?: string;
+  label?: string;
+  ttlDays?: number;
+}> {
   return apiFetch("/api/auth/device-token", { method: "POST", body: JSON.stringify({ label }), signal: opts?.signal });
+}
+
+export async function verifyAuthApi(): Promise<AuthVerifyResponse> {
+  return apiFetch<AuthVerifyResponse>("/api/auth/verify");
 }
 
 export async function fetchDevices(): Promise<DeviceInfo[]> {
@@ -1379,8 +1615,19 @@ export async function fetchDevices(): Promise<DeviceInfo[]> {
   return data.devices;
 }
 
+export async function renameDeviceApi(id: number, label: string): Promise<{ ok: boolean; id: number; label: string }> {
+  return apiFetch(`/api/auth/devices/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ label }),
+  });
+}
+
 export async function revokeDeviceApi(id: number): Promise<{ ok: boolean }> {
   return apiFetch(`/api/auth/devices/${id}/revoke`, { method: "POST" });
+}
+
+export async function revokeAllDevicesApi(): Promise<{ ok: boolean }> {
+  return apiFetch("/api/auth/revoke-all", { method: "POST" });
 }
 
 export async function signOutCurrentDeviceApi(): Promise<{ ok: boolean }> {
@@ -1602,4 +1849,450 @@ export async function shareInvoice(invoice: Invoice): Promise<"shared" | "copied
   } catch {
     return "failed";
   }
+}
+
+// ─── Market Day POS & WisePOS E Terminal ─────────────────────────────────────
+
+export async function fetchMarketItems(includeInactive = false): Promise<MarketItem[]> {
+  const qs = includeInactive ? "?include_inactive=1" : "";
+  const data = await apiFetch<{ items: MarketItem[] }>(`/api/market/items${qs}`);
+  return data.items;
+}
+
+export async function createMarketItemApi(item: {
+  name: string;
+  department: MarketDepartment;
+  price_cents: number;
+  taxable?: boolean;
+  emoji?: string;
+  image_url?: string | null;
+  stock_qty?: number | null;
+  source_product_id?: string | null;
+  display_order?: number;
+  material_cost_cents?: number;
+  packaging_cost_cents?: number;
+  label_cost_cents?: number;
+  labor_minutes?: number;
+  batch_yield?: number;
+  filament_grams?: number;
+  filament_cost_per_kg_cents?: number | null;
+  hardware_cost_cents?: number;
+  print_time_minutes?: number;
+  parts_per_plate?: number;
+  failure_rate_pct?: number;
+  bundle_items?: MarketBundleComponent[];
+  show_online?: boolean;
+  print_category?: string | null;
+  public_description?: string | null;
+  public_description_es?: string | null;
+}): Promise<MarketItem> {
+  const data = await apiFetch<{ item: MarketItem }>("/api/market/items", {
+    method: "POST",
+    body: JSON.stringify(item),
+  });
+  return data.item;
+}
+
+export async function updateMarketItemApi(
+  id: string,
+  patch: Partial<{
+    name: string;
+    department: MarketDepartment;
+    price_cents: number;
+    taxable: boolean;
+    emoji: string;
+    image_url: string | null;
+    stock_qty: number | null;
+    display_order: number;
+    active: boolean;
+    material_cost_cents: number;
+    packaging_cost_cents: number;
+    label_cost_cents: number;
+    labor_minutes: number;
+    batch_yield: number;
+    filament_grams: number;
+    filament_cost_per_kg_cents: number | null;
+    hardware_cost_cents: number;
+    print_time_minutes: number;
+    parts_per_plate: number;
+    failure_rate_pct: number;
+    bundle_items: MarketBundleComponent[];
+    show_online: boolean;
+    print_category: string | null;
+    public_description: string | null;
+    public_description_es: string | null;
+  }>
+): Promise<MarketItem> {
+  const data = await apiFetch<{ item: MarketItem }>(`/api/market/items/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return data.item;
+}
+
+export async function deleteMarketItemApi(id: string): Promise<void> {
+  await apiFetch(`/api/market/items/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function importMarketItemsFromMenuApi(
+  items: Array<{ product_id: string; price_cents: number; stock_qty?: number | null; name?: string }>
+): Promise<MarketItem[]> {
+  const data = await apiFetch<{ items: MarketItem[] }>("/api/market/items/import-from-menu", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+  return data.items;
+}
+
+export async function fetchMarketSettings(): Promise<{
+  settings: MarketSettings;
+  terminalKeys: MarketTerminalKeys;
+}> {
+  return apiFetch("/api/market/settings");
+}
+
+export async function updateMarketSettingsApi(
+  patch: Partial<MarketSettings>
+): Promise<{ settings: MarketSettings; terminalKeys: MarketTerminalKeys }> {
+  return apiFetch("/api/market/settings", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function fetchTerminalReaders(mode: MarketTerminalMode): Promise<{
+  mode: MarketTerminalMode;
+  readers: TerminalReader[];
+  locations: Array<{ id: string; display_name: string }>;
+}> {
+  return apiFetch(`/api/market/terminal/readers?mode=${encodeURIComponent(mode)}`);
+}
+
+export async function registerTerminalReaderApi(input: {
+  mode: "test" | "live";
+  registration_code: string;
+  label?: string;
+  location_id?: string;
+  set_as_default?: boolean;
+}): Promise<{ reader: TerminalReader; location_id: string }> {
+  return apiFetch("/api/market/terminal/readers", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createMarketSaleApi(input: {
+  items: Array<{
+    itemId?: string | null;
+    name: string;
+    emoji?: string;
+    imageUrl?: string | null;
+    department: MarketDepartment;
+    qty: number;
+    unitPriceCents: number;
+    taxable?: boolean;
+    isCustom?: boolean;
+  }>;
+  sale_date: string;
+  payment_method: MarketPaymentMethod;
+  tip_cents?: number;
+  cash_tendered_cents?: number | null;
+  customer_email?: string | null;
+  reader_id?: string | null;
+  terminal_provider?: "wisepos" | "pocketvendor";
+  notes?: string | null;
+}): Promise<{ sale: MarketSale; status?: string }> {
+  return apiFetch("/api/market/sales", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function fetchMarketTerminalStatus(
+  saleId: number,
+  opts?: { payment_intent_id?: string | null; charge_id?: string | null }
+): Promise<{
+  status: string;
+  reader_failure_message?: string;
+  sale: MarketSale;
+}> {
+  const qs = new URLSearchParams();
+  if (opts?.payment_intent_id) qs.set("payment_intent_id", opts.payment_intent_id);
+  if (opts?.charge_id) qs.set("charge_id", opts.charge_id);
+  const query = qs.toString();
+  return apiFetch(`/api/market/sales/${saleId}/terminal-status${query ? `?${query}` : ""}`);
+}
+
+export async function simulateMarketTapApi(
+  saleId: number,
+  opts: { tip_cents?: number; decline?: boolean }
+): Promise<{ status: string; reader_failure_message?: string; sale: MarketSale }> {
+  return apiFetch(`/api/market/sales/${saleId}/simulate-tap`, {
+    method: "POST",
+    body: JSON.stringify(opts),
+  });
+}
+
+export async function cancelMarketTerminalSaleApi(saleId: number): Promise<{ ok: boolean; sale: MarketSale }> {
+  return apiFetch(`/api/market/sales/${saleId}/cancel-terminal`, {
+    method: "POST",
+  });
+}
+
+export async function sendMarketReceiptApi(
+  saleId: number,
+  email: string
+): Promise<{ ok: boolean; simulated?: boolean; sale: MarketSale }> {
+  return apiFetch(`/api/market/sales/${saleId}/send-receipt`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function fetchMarketSales(params: {
+  date?: string;
+  include_test?: boolean;
+  all?: boolean;
+}): Promise<{ sales: MarketSale[]; summary: MarketDaySummary }> {
+  const qs = new URLSearchParams();
+  if (params.date) qs.set("date", params.date);
+  if (params.include_test) qs.set("include_test", "1");
+  if (params.all) qs.set("all", "1");
+  return apiFetch(`/api/market/sales?${qs.toString()}`);
+}
+
+export async function clearMarketTestSalesApi(): Promise<{ ok: boolean; deleted: number }> {
+  return apiFetch("/api/market/sales/test-data", { method: "DELETE" });
+}
+
+export async function voidMarketSaleApi(
+  saleId: number,
+  reason?: string
+): Promise<{ ok: boolean; stock_restored: boolean; sale: MarketSale }> {
+  return apiFetch(`/api/market/sales/${saleId}/void`, {
+    method: "POST",
+    body: JSON.stringify(reason ? { reason } : {}),
+  });
+}
+
+export async function fetchMarketStockLogsApi(params: {
+  item_id?: string;
+  source?: string;
+  limit?: number;
+} = {}): Promise<MarketStockLog[]> {
+  const qs = new URLSearchParams();
+  if (params.item_id) qs.set("item_id", params.item_id);
+  if (params.source) qs.set("source", params.source);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  const data = await apiFetch<{ logs: MarketStockLog[] }>(
+    `/api/market/stock-logs${query ? `?${query}` : ""}`
+  );
+  return data.logs || [];
+}
+
+export async function fetchMarketTerminalTippingStatusApi(
+  mode?: MarketTerminalMode
+): Promise<TerminalTippingStatus> {
+  const qs = mode ? `?mode=${encodeURIComponent(mode)}` : "";
+  return apiFetch(`/api/market/terminal/tipping-status${qs}`);
+}
+
+export async function syncMarketTerminalTippingApi(payload: {
+  mode?: MarketTerminalMode;
+  tipping_enabled?: boolean;
+  tip_percentages?: number[];
+  tip_fixed_amounts?: number[];
+  smart_tip_threshold_cents?: number;
+  location_id?: string;
+} = {}): Promise<TerminalTippingStatus> {
+  return apiFetch("/api/market/terminal/sync-tipping", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ─── Costing Settings & Market Day Expenses ──────────────────────────────────
+
+export async function fetchCostingSettings(): Promise<CostingSettings> {
+  const data = await apiFetch<{ settings: CostingSettings }>("/api/costing/settings");
+  return data.settings;
+}
+
+export async function updateCostingSettingsApi(
+  patch: Partial<CostingSettings>
+): Promise<CostingSettings> {
+  const data = await apiFetch<{ settings: CostingSettings }>("/api/costing/settings", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return data.settings;
+}
+
+export async function fetchMarketExpenseForDate(date: string): Promise<MarketDayExpense | null> {
+  const data = await apiFetch<{ expense: MarketDayExpense | null }>(
+    `/api/market/expenses?date=${encodeURIComponent(date)}`
+  );
+  return data.expense;
+}
+
+export async function fetchAllMarketExpenses(): Promise<MarketDayExpense[]> {
+  const data = await apiFetch<{ expenses: MarketDayExpense[] }>("/api/market/expenses");
+  return data.expenses || [];
+}
+
+export async function upsertMarketExpenseApi(
+  saleDate: string,
+  payload: Omit<MarketDayExpense, "sale_date" | "updated_at">
+): Promise<MarketDayExpense> {
+  const data = await apiFetch<{ expense: MarketDayExpense }>(
+    `/api/market/expenses/${encodeURIComponent(saleDate)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.expense;
+}
+
+// ─── Coqui Prints Storefront Requests ────────────────────────────────────────
+
+export async function fetchPrintRequestsApi(status?: PrintRequestStatus | "all"): Promise<{
+  requests: PrintRequest[];
+  new_count: number;
+}> {
+  const qs = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch(`/api/prints/requests${qs}`);
+}
+
+export async function updatePrintRequestApi(
+  id: number,
+  patch: Partial<{
+    status: PrintRequestStatus;
+    quoted_price_cents: number | null;
+    admin_notes: string | null;
+  }>
+): Promise<PrintRequest> {
+  const data = await apiFetch<{ request: PrintRequest }>(`/api/prints/requests/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return data.request;
+}
+
+export async function deletePrintRequestApi(id: number): Promise<void> {
+  await apiFetch(`/api/prints/requests/${id}`, { method: "DELETE" });
+}
+
+// ─── Weekly Sale & Rotating Drop ─────────────────────────────────────────────
+
+export async function fetchWeeklyDropsApi(): Promise<{
+  storefront_mode: StorefrontMode;
+  subscriber_count: number;
+  drops: WeeklyDrop[];
+}> {
+  return apiFetch("/api/weekly-drops");
+}
+
+export async function createWeeklyDropApi(payload: Partial<WeeklyDrop>): Promise<WeeklyDrop> {
+  const data = await apiFetch<{ drop: WeeklyDrop }>("/api/weekly-drops", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return data.drop;
+}
+
+export async function updateWeeklyDropApi(id: string, payload: Partial<WeeklyDrop>): Promise<WeeklyDrop> {
+  const data = await apiFetch<{ drop: WeeklyDrop }>(`/api/weekly-drops/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  return data.drop;
+}
+
+export async function deleteWeeklyDropApi(id: string): Promise<{ ok: boolean; archived?: boolean }> {
+  return apiFetch(`/api/weekly-drops/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function fetchWeeklyDropOrdersApi(id: string): Promise<WeeklyDropOrder[]> {
+  const data = await apiFetch<{ orders: WeeklyDropOrder[] }>(`/api/weekly-drops/${encodeURIComponent(id)}/orders`);
+  return data.orders || [];
+}
+
+export async function fetchWeeklyDropSubscribersApi(): Promise<WeeklyDropSubscriber[]> {
+  const data = await apiFetch<{ subscribers: WeeklyDropSubscriber[] }>("/api/weekly-drops/subscribers");
+  return data.subscribers || [];
+}
+
+export async function fetchWeeklyDropAnalyticsApi(id: string): Promise<WeeklyDropAnalytics> {
+  const data = await apiFetch<{ analytics: WeeklyDropAnalytics }>(
+    `/api/weekly-drops/${encodeURIComponent(id)}/analytics`
+  );
+  return data.analytics;
+}
+
+export async function updateStorefrontModeApi(mode: StorefrontMode): Promise<StorefrontMode> {
+  const data = await apiFetch<{ ok: boolean; mode: StorefrontMode }>("/api/storefront-mode", {
+    method: "PUT",
+    body: JSON.stringify({ mode }),
+  });
+  return data.mode;
+}
+
+// ─── AI Chat Handoffs & @muy-rico.com Support Messages ───────────────────────
+
+export async function fetchSupportMessagesApi(status?: SupportMessageStatus | "all"): Promise<{
+  messages: SupportMessage[];
+  new_count: number;
+}> {
+  const qs = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch(`/api/support-messages${qs}`);
+}
+
+export async function replySupportMessageApi(
+  id: number,
+  payload: { reply_text: string; sender_id: SupportSenderId }
+): Promise<{ ok: boolean; message: SupportMessage; sent_from: string }> {
+  return apiFetch(`/api/support-messages/${id}/reply`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSupportMessageStatusApi(
+  id: number,
+  status: SupportMessageStatus
+): Promise<SupportMessage> {
+  const data = await apiFetch<{ ok: boolean; message: SupportMessage }>(`/api/support-messages/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+  return data.message;
+}
+
+export async function deleteSupportMessageApi(id: number): Promise<void> {
+  await apiFetch(`/api/support-messages/${id}`, { method: "DELETE" });
+}
+
+export async function fetchQuoteMessagesApi(quoteId: number): Promise<{
+  quote_id: number;
+  thread: SupportMessage | null;
+  reply_url: string | null;
+}> {
+  return apiFetch(`/api/quotes/${quoteId}/messages`);
+}
+
+export async function sendQuoteMessageApi(
+  quoteId: number,
+  payload: { message_text: string; sender_id: SupportSenderId }
+): Promise<{
+  ok: boolean;
+  thread: SupportMessage;
+  reply_url: string;
+  sent_from: string;
+}> {
+  return apiFetch(`/api/quotes/${quoteId}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

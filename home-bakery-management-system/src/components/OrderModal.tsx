@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import Modal from "./ui/Modal";
+import { NumberInput } from "./ui/NumberInput";
 import ProductIcon from "./ProductIcon";
 import { useStore } from "../context/StoreContext";
 import { createPayment } from "../utils/api";
@@ -82,10 +83,16 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
     const packPrice = activePack ? Number(activePack.price) : p.price;
     const displayName = p.name + flavorNote;
     setItems((prev) => {
-      const existing = prev.find((i) => i.productId === p.id && (i.flavorNote || "") === flavorNote);
+      const existing = prev.find(
+        (i) =>
+          !(i.flavors && i.flavors.length > 0) &&
+          !i.weeklyItemId &&
+          i.productId === p.id &&
+          (i.flavorNote || "") === flavorNote,
+      );
       if (existing) {
         return prev.map((i) =>
-          i.productId === p.id && (i.flavorNote || "") === flavorNote ? { ...i, qty: i.qty + 1 } : i,
+          i === existing ? { ...i, qty: i.qty + 1 } : i,
         );
       }
       return [...prev, { productId: p.id, name: displayName, emoji: p.emoji, qty: 1, price: packPrice, flavorNote }];
@@ -94,18 +101,16 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
     setPackPick("");
   }
 
-  const itemKey = (i: OrderItem) => `${i.productId}|${i.flavorNote || ""}`;
+  const itemKey = (i: OrderItem, idx: number) => `${i.productId}|${i.flavorNote || ""}|${idx}`;
 
-  function updateQty(key: string, delta: number) {
+  function updateQty(idx: number, delta: number) {
     setItems((prev) =>
-      prev
-        .map((i) => (itemKey(i) === key ? { ...i, qty: Math.max(1, i.qty + delta) } : i))
-        .filter(Boolean),
+      prev.map((i, index) => (index === idx ? { ...i, qty: Math.max(1, i.qty + delta) } : i)),
     );
   }
 
-  function removeItem(key: string) {
-    setItems((prev) => prev.filter((i) => itemKey(i) !== key));
+  function removeItem(idx: number) {
+    setItems((prev) => prev.filter((_, index) => index !== idx));
   }
 
   function resetForm() {
@@ -199,7 +204,7 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
       phone: finalPhone || null,
       email: email.trim() || null,
       pickup_date: dueDate,
-      items_json: items.map((i) => ({ name: i.name, qty: i.qty, price: i.price, productId: i.productId })),
+      items_json: items.map((i) => ({ ...i, name: i.name, qty: i.qty, price: i.price, productId: i.productId })),
       total_cents: Math.round(total * 100),
       subtotal_cents: Math.round(subtotal * 100),
       discount_cents: Math.round(discount * 100),
@@ -529,9 +534,9 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
             {items.length === 0 && (
               <p className="py-8 text-center text-sm text-cocoa-muted">No items added yet.</p>
             )}
-            {items.map((item) => (
+            {items.map((item, idx) => (
               <div
-                key={itemKey(item)}
+                key={itemKey(item, idx)}
                 className="flex items-center justify-between gap-2 rounded-lg bg-sand-50 px-3 py-2"
               >
                 <div className="min-w-0">
@@ -542,20 +547,20 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => updateQty(itemKey(item), -1)}
+                    onClick={() => updateQty(idx, -1)}
                     className="rounded-md bg-white p-1 text-cocoa-muted shadow hover:bg-sand-100"
                   >
                     <Minus size={12} />
                   </button>
                   <span className="w-5 text-center text-sm">{item.qty}</span>
                   <button
-                    onClick={() => updateQty(itemKey(item), 1)}
+                    onClick={() => updateQty(idx, 1)}
                     className="rounded-md bg-white p-1 text-cocoa-muted shadow hover:bg-sand-100"
                   >
                     <Plus size={12} />
                   </button>
                   <button
-                    onClick={() => removeItem(itemKey(item))}
+                    onClick={() => removeItem(idx)}
                     className="ml-1 rounded-md p-1 text-hibiscus hover:bg-hibiscus-light/10"
                   >
                     <Trash2 size={14} />
@@ -572,11 +577,12 @@ export default function OrderModal({ open, onClose, defaultDueDate }: { open: bo
             </div>
             <div className="mt-1 flex items-center justify-between text-cocoa-muted">
               <span>Discount</span>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
+                step="0.01"
+                fallback={0}
                 value={discount}
-                onChange={(e) => setDiscount(Math.max(0, Number(e.target.value)))}
+                onValueChange={setDiscount}
                 className="w-20 rounded-md border border-sand-200 px-2 py-0.5 text-right outline-none focus:border-palm"
               />
             </div>

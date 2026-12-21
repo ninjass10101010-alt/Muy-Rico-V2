@@ -187,4 +187,57 @@ describe("EditOrderModal", () => {
     root.unmount();
     container.remove();
   });
+
+  it("preserves flavors and weeklyItemId and keeps two box lines with the same productId distinct", async () => {
+    const box1 = {
+      productId: "drop_box_4",
+      weeklyItemId: "drop_box_4",
+      name: "Cookie Set of 4",
+      emoji: "🍪",
+      qty: 1,
+      price: 16,
+      flavors: [{ flavor_id: "s_mores", name_en: "S'mores", name_es: "S'mores", qty: 4 }],
+    };
+    const box2 = {
+      productId: "drop_box_4",
+      weeklyItemId: "drop_box_4",
+      name: "Cookie Set of 4",
+      emoji: "🍪",
+      qty: 1,
+      price: 16,
+      flavors: [{ flavor_id: "oreo_style", name_en: "Oreo-style", name_es: "Estilo Oreo", qty: 4 }],
+    };
+    const { root, container } = render(
+      mkOrder({ items: [box1, box2], subtotal: 32, total: 32 })
+    );
+    mockApiUpdateOrder.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      saveButton(container).click();
+    });
+    expect(mockApiUpdateOrder).toHaveBeenLastCalledWith(7, {
+      items_json: [
+        { ...box1, flavorNote: undefined },
+        { ...box2, flavorNote: undefined },
+      ],
+      discount_cents: 0,
+    });
+    // Remove first row only; second row's flavors stay intact
+    const removeBtns = Array.from(container.querySelectorAll("svg.lucide-trash-2")).map((s) =>
+      s.closest("button") as HTMLButtonElement
+    );
+    expect(removeBtns).toHaveLength(2);
+    act(() => {
+      removeBtns[0].click();
+    });
+    mockApiUpdateOrder.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      saveButton(container).click();
+    });
+    expect(mockApiUpdateOrder).toHaveBeenLastCalledWith(7, {
+      items_json: [{ ...box2, flavorNote: undefined }],
+      discount_cents: 0,
+    });
+    root.unmount();
+    container.remove();
+  });
 });
