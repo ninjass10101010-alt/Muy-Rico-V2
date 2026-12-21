@@ -38,8 +38,12 @@ export function buildMethodLabel(order, isEn) {
         const funding = parsed.funding ? ' ' + parsed.funding.charAt(0).toUpperCase() + parsed.funding.slice(1).toLowerCase() : '';
         const last4 = parsed.last4 ? ' (…' + parsed.last4 + ')' : '';
         label = `${brand}${funding}${last4}`;
+      } else if (method === 'stripe' && parsed.type === 'cashapp') {
+        label = 'Cash App Pay';
       } else if (method === 'paypal' && parsed.type === 'paypal_wallet') {
         label = 'PayPal Wallet';
+      } else if (method === 'paypal' && parsed.type === 'venmo') {
+        label = 'Venmo';
       }
     } catch { /* keep base label */ }
   }
@@ -112,6 +116,18 @@ export function statementSubject(order, isEn) {
     : `Recordatorio de saldo — Pedido Muy Rico #${order.id}`;
 }
 
+export function formatItemBreakdown(item, isEn) {
+  if (!Array.isArray(item?.flavors) || item.flavors.length === 0) return '';
+  return item.flavors
+    .map((f) => {
+      const label = isEn
+        ? (f.name_en || f.name || f.flavor_id || '')
+        : (f.name_es || f.name_en || f.name || f.flavor_id || '');
+      return `${label} ×${f.qty}`;
+    })
+    .join(', ');
+}
+
 export function buildReceiptHtml(order, isEn, opts = {}) {
   const customer = order.customer_name.trim();
   const payments = Array.isArray(opts.payments) ? opts.payments : null;
@@ -124,7 +140,8 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
   const statusLabel = order.status ? formatStatusLabel(order.status, isEn) : '—';
   const notes = (order.notes || '').trim();
   const discountCents = Number(order.discount_cents) || 0;
-  const subtotalCents = Number(order.subtotal_cents) || ((Number(order.total_cents) || 0) + discountCents);
+  const deliveryFeeCents = Number(order.delivery_fee_cents) || 0;
+  const subtotalCents = Number(order.subtotal_cents) || Math.max(0, (Number(order.total_cents) || 0) + discountCents - deliveryFeeCents);
 
   // Itemized receipt rows: name, qty × unit, line total (right-aligned like a paper receipt)
   const itemRows = (function () {
@@ -133,10 +150,17 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
       return items.map(i => {
         const line = (i.qty * i.price).toFixed(2);
         const itemName = isEn ? (i.name_en || i.name) : (i.name_es || i.name);
-        return `<tr>
-        <td style="padding: 10px 0; border-bottom: 1px dashed #e3dcd2; color: #4a423d; font-size: 14px;">${itemName}</td>
-        <td style="padding: 10px 0; border-bottom: 1px dashed #e3dcd2; color: #8a8078; font-size: 13px; text-align: center; white-space: nowrap;">${i.qty} × $${Number(i.price).toFixed(2)}</td>
-        <td style="padding: 10px 0; border-bottom: 1px dashed #e3dcd2; color: #4a423d; font-size: 14px; text-align: right; font-weight: 600;">$${line}</td>
+        const breakdown = formatItemBreakdown(i, isEn);
+        const rowBorder = breakdown ? '' : ' border-bottom: 1px dashed #e3dcd2;';
+        const mainRow = `<tr>
+        <td style="padding: 10px 0${breakdown ? ' 4px' : ''};${rowBorder} color: #4a423d; font-size: 14px;">${itemName}</td>
+        <td style="padding: 10px 0${breakdown ? ' 4px' : ''};${rowBorder} color: #8a8078; font-size: 13px; text-align: center; white-space: nowrap;">${i.qty} × $${Number(i.price).toFixed(2)}</td>
+        <td style="padding: 10px 0${breakdown ? ' 4px' : ''};${rowBorder} color: #4a423d; font-size: 14px; text-align: right; font-weight: 600;">$${line}</td>
+      </tr>`;
+        if (!breakdown) return mainRow;
+        return `${mainRow}
+      <tr>
+        <td colspan="3" style="padding: 0 0 10px 10px; border-bottom: 1px dashed #e3dcd2; color: #8a8078; font-size: 12px; line-height: 1.4;">${escapeHtml(breakdown)}</td>
       </tr>`;
       }).join('');
     } catch {
@@ -153,6 +177,9 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
       amount: 'Amount',
       subtotal: 'Subtotal',
       discount: 'Discount',
+      deliveryFee: order.fulfillment_type === 'meetup' ? 'GR Meetup Fee' : 'Delivery Fee',
+      fulfillment: 'Fulfillment',
+      address: 'Address',
       paymentsReceived: 'Payments received',
       paidToDate: 'Paid to date',
       balanceDue: 'Balance due',
@@ -164,6 +191,9 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
       amount: 'Importe',
       subtotal: 'Subtotal',
       discount: 'Descuento',
+      deliveryFee: order.fulfillment_type === 'meetup' ? 'Cargo Punto GR' : 'Costo de Entrega',
+      fulfillment: 'Entrega / Recogida',
+      address: 'Dirección',
       paymentsReceived: 'Pagos recibidos',
       paidToDate: 'Pagado a la fecha',
       balanceDue: 'Saldo pendiente',
@@ -178,15 +208,44 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
       : `Nuestros registros muestran un saldo de $${(balanceCents / 100).toFixed(2)} en tu pedido del ${order.pickup_date}. Si ya pagaste, respóndenos y lo corregimos de inmediato.`;
   }
 
-  const discountRows = discountCents > 0 ? `
+  const showBreakdown = discountCents > 0 || deliveryFeeCents > 0;
+  const discountRows = showBreakdown ? `
         <tr>
           <td colspan="2" style="padding: 14px 0 4px; color: #8a8078; font-size: 13px;">${L.subtotal}</td>
           <td style="padding: 14px 0 4px; color: #8a8078; font-size: 13px; text-align: right;">$${(subtotalCents / 100).toFixed(2)}</td>
-        </tr>
+        </tr>${deliveryFeeCents > 0 ? `
+        <tr>
+          <td colspan="2" style="padding: 4px 0; color: #4a423d; font-size: 13px;">${escapeHtml(L.deliveryFee)}</td>
+          <td style="padding: 4px 0; color: #4a423d; font-size: 13px; text-align: right;">$${(deliveryFeeCents / 100).toFixed(2)}</td>
+        </tr>` : ''}${discountCents > 0 ? `
         <tr>
           <td colspan="2" style="padding: 4px 0; color: #2d7a46; font-size: 13px; font-weight: 600;">${L.discount}</td>
           <td style="padding: 4px 0; color: #2d7a46; font-size: 13px; font-weight: 600; text-align: right;">−$${(discountCents / 100).toFixed(2)}</td>
-        </tr>` : '';
+        </tr>` : ''}` : '';
+
+  const fulfillmentLocation = (() => {
+    if (!order.fulfillment_label) return '';
+    if (order.fulfillment_type === 'pickup') {
+      return order.payment_status === 'paid' && opts.pickupAddressFull
+        ? String(opts.pickupAddressFull)
+        : '';
+    }
+    if (order.fulfillment_type === 'meetup') {
+      return opts.meetupLocation || order.delivery_address || '';
+    }
+    if (order.fulfillment_type === 'delivery') {
+      const parts = [order.delivery_address, order.delivery_zip].filter(Boolean).join(' ');
+      return order.delivery_zone_name ? `${parts} (${order.delivery_zone_name})` : parts;
+    }
+    return '';
+  })();
+
+  const fulfillmentBox = order.fulfillment_label ? `
+    <div style="margin: 0 0 18px; padding: 12px 14px; background: #faf7f2; border: 1px solid #e3dcd2; border-radius: 10px;">
+      <div style="font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #8a8078; margin-bottom: 4px;">${L.fulfillment}</div>
+      <div style="font-size: 14px; font-weight: 600; color: #1e4636;">${escapeHtml(order.fulfillment_label)}</div>
+      ${fulfillmentLocation ? `<div style="font-size: 13px; color: #4a423d; margin-top: 4px;"><strong>${L.address}:</strong> ${escapeHtml(fulfillmentLocation)}</div>` : ''}
+    </div>` : '';
 
   const notesRow = notes ? `
       <tr>
@@ -228,6 +287,7 @@ export function buildReceiptHtml(order, isEn, opts = {}) {
         <td style="color: #4a423d; font-size: 13px; text-align: right; padding: 3px 0; font-weight: 600;">#${order.id}</td>
       </tr>${notesRow}
     </table>
+    ${fulfillmentBox}
 
     <table style="width: 100%; border-collapse: collapse;">
       <thead>

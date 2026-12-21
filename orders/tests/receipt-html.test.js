@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMethodLabel, buildReceiptHtml, emailMeta, formatStatusLabel, statementSubject } from '../workers/receipt-html.js';
+import { buildMethodLabel, buildReceiptHtml, emailMeta, formatItemBreakdown, formatStatusLabel, statementSubject } from '../workers/receipt-html.js';
 
 const baseOrder = {
   id: 42,
@@ -162,6 +162,18 @@ describe('buildMethodLabel / formatStatusLabel', () => {
       .toBe('PayPal Wallet');
   });
 
+  it('labels a paypal order paid via venmo funding as Venmo', () => {
+    const blob = JSON.stringify({ type: 'venmo' });
+    expect(buildMethodLabel({ payment_method: 'paypal', payment_sub_method: blob }, true))
+      .toBe('Venmo');
+  });
+
+  it('labels a stripe order paid via Cash App Pay as Cash App Pay', () => {
+    const blob = JSON.stringify({ type: 'cashapp' });
+    expect(buildMethodLabel({ payment_method: 'stripe', payment_sub_method: blob }, true))
+      .toBe('Cash App Pay');
+  });
+
   it('does not let a stale card blob relabel a paypal order', () => {
     expect(buildMethodLabel({ payment_method: 'paypal', payment_sub_method: cardBlob }, true))
       .toBe('PayPal');
@@ -243,5 +255,110 @@ describe('statement rendering', () => {
   it('produces statement subjects per language', () => {
     expect(statementSubject(STMT_ORDER, true)).toBe('Balance reminder — Muy Rico Order #65');
     expect(statementSubject(STMT_ORDER, false)).toBe('Recordatorio de saldo — Pedido Muy Rico #65');
+  });
+});
+
+describe('weekly drop receipt fulfillment & delivery fees', () => {
+  const WEEKLY_ORDER = {
+    id: 108,
+    customer_name: 'Maria Garcia',
+    email: 'maria@example.com',
+    items_json: JSON.stringify([{ name: 'Conchas (4-pack)', name_en: 'Conchas (4-pack)', name_es: 'Conchas (paquete de 4)', qty: 3, price: 16 }]),
+    subtotal_cents: 4800,
+    discount_cents: 0,
+    delivery_fee_cents: 1500,
+    total_cents: 6300,
+    payment_method: 'stripe',
+    payment_sub_method: null,
+    payment_status: 'paid',
+    status: 'pending',
+    pickup_date: '2026-12-20',
+    pickup_time: '1:30 PM – 3:30 PM',
+    created_at: '2026-12-15 10:00:00',
+    language: 'en',
+    weekly_drop_id: 'drop_dec14',
+    fulfillment_type: 'delivery',
+    fulfillment_label: 'Delivery (Grand Rapids / Grandville / Wyoming) · 1:30 PM – 3:30 PM',
+    delivery_address: '100 Monroe Center St NW',
+    delivery_zip: '49503',
+    delivery_zone_name: 'Grand Rapids / Grandville / Wyoming',
+  };
+
+  it('renders subtotal, delivery fee, and delivery address box on paid weekly delivery receipt', () => {
+    const html = buildReceiptHtml(WEEKLY_ORDER, true);
+    expect(html).toContain('Subtotal');
+    expect(html).toContain('$48.00');
+    expect(html).toContain('Delivery Fee');
+    expect(html).toContain('$15.00');
+    expect(html).toContain('$63.00');
+    expect(html).toContain('100 Monroe Center St NW 49503');
+  });
+
+  it('shows exact pickupAddressFull only on paid pickup weekly orders and meetupLocation on meetup orders', () => {
+    const pickupOrder = {
+      ...WEEKLY_ORDER,
+      delivery_fee_cents: 0,
+      total_cents: 4800,
+      fulfillment_type: 'pickup',
+      fulfillment_label: 'Pickup Wave · 10:00 AM – 11:00 AM',
+      delivery_address: null,
+      delivery_zip: null,
+    };
+    const paidHtml = buildReceiptHtml(pickupOrder, true, { pickupAddressFull: '144 Brynwood Ln, Holland, MI' });
+    expect(paidHtml).toContain('144 Brynwood Ln, Holland, MI');
+
+    const unpaidHtml = buildReceiptHtml({ ...pickupOrder, payment_status: 'unpaid' }, true, { pickupAddressFull: '144 Brynwood Ln, Holland, MI' });
+    expect(unpaidHtml).not.toContain('144 Brynwood Ln, Holland, MI');
+
+    const meetupHtml = buildReceiptHtml(
+      { ...WEEKLY_ORDER, fulfillment_type: 'meetup', fulfillment_label: 'GR Meetup · 2:00 PM – 2:30 PM', delivery_fee_cents: 500, total_cents: 5300 },
+      false,
+      { meetupLocation: 'Rivertown Crossings Parking Lot' }
+    );
+    expect(meetupHtml).toContain('Cargo Punto GR');
+    expect(meetupHtml).toContain('Rivertown Crossings Parking Lot');
+  });
+
+  it('formatItemBreakdown renders flavors EN/ES and empty string for plain lines', () => {
+    const boxLine = {
+      name: 'Cookie Set of 4',
+      flavors: [
+        { flavor_id: 's_mores', name_en: "S'mores", name_es: "S'mores", qty: 2 },
+        { flavor_id: 'chocolate_chip', name_en: 'Chocolate Chip', name_es: 'Galleta de Chispas', qty: 1 },
+      ],
+    };
+    expect(formatItemBreakdown(boxLine, true)).toBe("S'mores ×2, Chocolate Chip ×1");
+    expect(formatItemBreakdown(boxLine, false)).toBe("S'mores ×2, Galleta de Chispas ×1");
+    expect(formatItemBreakdown({ name: 'Conchas', qty: 2, price: 8 }, true)).toBe('');
+  });
+
+  it('receipt HTML includes flavor breakdown sub-row under cookie-box lines (EN & ES)', () => {
+    const boxOrder = {
+      ...WEEKLY_ORDER,
+      delivery_fee_cents: 0,
+      subtotal_cents: 1600,
+      total_cents: 1600,
+      items_json: JSON.stringify([
+        {
+          name: 'Cookie Set of 4',
+          name_en: 'Cookie Set of 4',
+          name_es: 'Set de 4 Galletas',
+          qty: 1,
+          price: 16,
+          flavors: [
+            { flavor_id: 's_mores', name_en: "S'mores", name_es: "S'mores", qty: 2 },
+            { flavor_id: 'chocolate_chip', name_en: 'Chocolate Chip', name_es: 'Galleta de Chispas', qty: 2 },
+          ],
+        },
+        { name: 'Cinnamon Rolls (Pack of 4)', name_en: 'Cinnamon Rolls (Pack of 4)', name_es: 'Rollos de Canela (Paquete de 4)', qty: 1, price: 16 },
+      ]),
+    };
+    const enHtml = buildReceiptHtml(boxOrder, true);
+    expect(enHtml).toContain("S&#39;mores ×2, Chocolate Chip ×2");
+    expect(enHtml).toContain('colspan="3"');
+
+    const esHtml = buildReceiptHtml(boxOrder, false);
+    expect(esHtml).toContain('Set de 4 Galletas');
+    expect(esHtml).toContain('Galleta de Chispas ×2');
   });
 });

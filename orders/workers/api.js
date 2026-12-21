@@ -79,7 +79,7 @@ const ALLOWED_QUOTE_STATUS = ['new', 'replied', 'converted', 'archived'];
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Webhook-Secret',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Webhook-Secret',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -104,9 +104,10 @@ import { createLruCache, usdaCandidatesFromResponse, mapOffProduct, sanitizeBarc
 import { validatePickupDate, pickupChangeEvent } from './order-date.js';
 import { validateOrderItems, computeOrderTotals } from './order-edit-lib.js';
 import { rewriteRecipeForGroup } from './groups-lib.js';
-import { buildMethodLabel, buildReceiptHtml, emailMeta, formatStatusLabel, statementSubject } from './receipt-html.js';
+import { buildMethodLabel, buildReceiptHtml, emailMeta, formatItemBreakdown, formatStatusLabel, statementSubject } from './receipt-html.js';
 import {
   depositCentsFor, isDepositSufficient, buildPayUrl, generateQuoteToken,
+  parseDepositPercent, quoteDepositPercent, DEFAULT_QUOTE_DEPOSIT_PERCENT,
 } from './quote-deposit-lib.js';
 import {
   derivePaymentStatus, deriveConversionStatus, activePaymentsCents, balanceCentsCents,
@@ -117,14 +118,69 @@ import {
 } from './invoice-lib.js';
 import { buildInvoiceDocumentHtml, invoiceEmailMeta } from './invoice-html.js';
 import {
-  mintDeviceToken, resolveDeviceToken, listDevices, revokeDevice, revokeAllDevices,
+  TOKEN_TTL_DAYS,
+  mintDeviceToken, resolveDeviceToken, listDevices, revokeDevice, renameDevice, revokeAllDevices,
 } from './device-token-lib.js';
 import { verifyAccessJwt } from './access-jwt-lib.js';
 import {
   quoteItemDisplayName, quoteItemQty, quoteItemDetailsSummary,
   buildSubItems, expandOrderLineItems,
 } from './label-gen-lib.js';
+import { buildQuoteDocumentHtml, computeQuoteBreakdown } from './quote-doc-lib.js';
 import { orderBalanceCents, isStatementEligible, selectStatementRecipients } from './order-statements-lib.js';
+import {
+  CHAT_MODEL,
+  ALLOWED_SUPPORT_STATUSES,
+  resolveSenderIdentity,
+  sanitizeChatTurn,
+  detectSensitiveOrHandoffIntent,
+  buildBakerySystemPrompt,
+  buildFallbackChatReply,
+  sanitizeSupportMessageInput,
+  buildSupportReplyEmail,
+} from './chat-lib.js';
+import {
+  ALLOWED_MARKET_DEPARTMENTS,
+  ALLOWED_MARKET_METHODS,
+  computeMarketTotals,
+  summarizeMarketDay,
+  buildMarketReceiptHtml,
+  buildMarketReceiptText,
+  normalizeBundleItems,
+  expandMarketStockDeductions,
+  normalizeTipConfig,
+  computeLabelPrintStockUpdate,
+} from './market-pos-lib.js';
+import {
+  ALLOWED_PRINT_REQUEST_STATUSES,
+  normalizePublicPrintItem,
+  validatePrintRequestPayload,
+  normalizePrintRequestRow,
+} from './print-store-lib.js';
+import PostalMime from 'postal-mime';
+import {
+  ALLOWED_STOREFRONT_MODES,
+  normalizeDropPayload,
+  computeDropAvailability,
+  serializePublicDrop,
+  serializeAdminDrop,
+  selectPublicWeeklyDrops,
+  validateAndPriceWeeklyOrder,
+  sanitizeWeeklyAnalyticsEvent,
+  summarizeWeeklyDropAnalytics,
+} from './weekly-drop-lib.js';
+import {
+  buildQuoteReplyUrl,
+  buildQuoteReplyAddress,
+  parseInboundRoutingTarget,
+  resolveForwardDestination,
+  isAutoResponderEmail,
+  stripHtmlToText,
+  stripQuotedEmailReply,
+  buildQuoteClarificationEmail,
+  BAKERY_PHONE_DISPLAY,
+  BAKERY_PHONE_E164,
+} from './quote-messaging-lib.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -146,6 +202,7 @@ export default {
     const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
     const accessHardened = !isLocal && Boolean(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD);
     let actorEmail = isLocal ? 'local@dev' : '';
+    let authDevice = null;
 
     if (!actorEmail && accessHardened) {
       const assertion = request.headers.get('Cf-Access-Jwt-Assertion') || cookieValue(request, 'CF_Authorization') || '';
@@ -158,7 +215,10 @@ export default {
       const bearer = (request.headers.get('Authorization') || '').trim();
       if (bearer.toLowerCase().startsWith('bearer ')) {
         const record = await resolveDeviceToken(env, bearer.slice(7).trim());
-        if (record) actorEmail = record.email;
+        if (record) {
+          authDevice = record;
+          actorEmail = record.email;
+        }
       }
     }
     if (!actorEmail && !isLocal && !accessHardened) {
@@ -209,12 +269,32 @@ export default {
     // Balance payment webhook: public route, authenticated by X-Webhook-Secret inside the handler
     const isPublicBalancePaid =
       path.match(/^\/api\/orders\/\d+\/balance-paid$/) && method === 'POST';
+    // Market Day Stripe webhook reconciliation: authenticated by X-Webhook-Secret inside handler
+    const isPublicMarketStripePaid =
+      path.match(/^\/api\/market\/sales\/\d+\/stripe-paid$/) && method === 'POST';
+    // Uploaded product/market photos served directly from R2 (especially for local wrangler dev)
+    const isPublicUploadsGet = path.startsWith('/api/uploads/') && method === 'GET';
+    // Public Coqui Prints storefront catalog, request submission, and reference photo upload
+    const isPublicPrintsGet = path === '/api/prints' && method === 'GET';
+    const isPublicPrintRequestPost = path === '/api/prints/requests' && method === 'POST';
+    const isPublicPrintUpload = path === '/api/prints/upload-image' && method === 'POST';
+    // Public Weekly Sale storefront drop read, order hold creation, waitlist/vote signup, and traffic beacon
+    const isPublicWeeklyDropGet = path === '/api/weekly-drops/current' && method === 'GET';
+    const isPublicWeeklyDropOrderPost = path === '/api/weekly-drops/current/order' && method === 'POST';
+    const isPublicWeeklyNotifyPost = path === '/api/weekly-drops/notify' && method === 'POST';
+    const isPublicWeeklyTrackPost = path === '/api/weekly-drops/track' && method === 'POST';
+    // Public site-wide AI Chat Concierge + direct customer message handoff
+    const isPublicChatPost = path === '/api/chat' && method === 'POST';
+    const isPublicSupportPost = path === '/api/support-messages' && method === 'POST';
+    // Public tokenized quote messaging & inspo-photo upload thread
+    const isPublicQuoteThreadGet = path.match(/^\/api\/quotes\/\d+\/public-thread$/) && method === 'GET';
+    const isPublicQuoteReplyPost = path.match(/^\/api\/quotes\/\d+\/public-reply$/) && method === 'POST';
 
-    if (!actorEmail && !isLocal && !isPublicPost && !isPublicProductGet && !isPublicGalleryGet && !isPublicSlideshowGet && !isPublicSiteGet && !isPublicMarkPaid && !isPublicPayable && !isPublicPaymentStatus && !isPublicQuotePost && !isPublicQuoteUpload && !isPublicPaymentOptions && !isPublicQuoteDepositGet && !isPublicQuoteDepositPaid && !isPublicInvoicePayable && !isPublicInvoicePaid && !isPublicOrderBalance && !isPublicBalancePaid) {
+    if (!actorEmail && !isLocal && !isPublicPost && !isPublicProductGet && !isPublicGalleryGet && !isPublicSlideshowGet && !isPublicSiteGet && !isPublicMarkPaid && !isPublicPayable && !isPublicPaymentStatus && !isPublicQuotePost && !isPublicQuoteUpload && !isPublicPaymentOptions && !isPublicQuoteDepositGet && !isPublicQuoteDepositPaid && !isPublicInvoicePayable && !isPublicInvoicePaid && !isPublicOrderBalance && !isPublicBalancePaid && !isPublicMarketStripePaid && !isPublicUploadsGet && !isPublicPrintsGet && !isPublicPrintRequestPost && !isPublicPrintUpload && !isPublicWeeklyDropGet && !isPublicWeeklyDropOrderPost && !isPublicWeeklyNotifyPost && !isPublicWeeklyTrackPost && !isPublicChatPost && !isPublicSupportPost && !isPublicQuoteThreadGet && !isPublicQuoteReplyPost) {
       return json({ error: 'Unauthorized — Cloudflare Access required' }, 401);
     }
 
-    if (isPublicPost && !actorEmail && !isLocal) {
+    if ((isPublicPost || isPublicWeeklyDropOrderPost) && !actorEmail && !isLocal) {
       actorName = 'website';
     }
 
@@ -222,8 +302,10 @@ export default {
       // ─── Trusted-device auth (home-screen app) ────────────────────────────
       if (path === '/api/auth/device-token' && method === 'POST') return await mintDeviceTokenHandler(request, env, actorEmail);
       if (path === '/api/auth/device-token' && method === 'DELETE') return await revokeCurrentDeviceHandler(request, env);
-      if (path === '/api/auth/verify' && method === 'GET') return await verifyTokenHandler(request, env, actorEmail);
+      if (path === '/api/auth/verify' && method === 'GET') return await verifyTokenHandler(request, env, actorEmail, authDevice);
       if (path === '/api/auth/devices' && method === 'GET') return await listDevicesHandler(env, actorEmail);
+      const devicePatchMatch = path.match(/^\/api\/auth\/devices\/(\d+)$/);
+      if (devicePatchMatch && method === 'PATCH') return await renameDeviceHandler(request, env, actorEmail, Number(devicePatchMatch[1]));
       if (path.match(/^\/api\/auth\/devices\/\d+\/revoke$/) && method === 'POST') return await revokeDeviceHandler(request, env, actorEmail, path);
       if (path === '/api/auth/revoke-all' && method === 'POST') return await revokeAllDevicesHandler(env, actorEmail);
 
@@ -231,9 +313,10 @@ export default {
       if (path === '/api/orders' && method === 'GET')   return await listOrders(request, env, actorName);
       if (path === '/api/stats'  && method === 'GET')   return await getStats(env, actorName);
       if (path === '/api/products' && method === 'GET') return await listProducts(env, url.searchParams.get('include_hidden') === '1' && !!actorEmail);
-      if (path === '/api/upload' && method === 'POST') return await uploadImage(request, env);
+      if (isPublicUploadsGet) return await serveUploadedImage(path, env);
+      if (path === '/api/upload' && method === 'POST') return await uploadImage(request, env, url, isLocal);
       if (path === '/api/products' && method === 'POST') return await createProduct(request, env, actorName);
-      if (path === '/api/inventory' && method === 'GET') return await listInventory(env);
+      if (path === '/api/inventory' && method === 'GET') return await listInventory(env, request);
       if (path === '/api/inventory' && method === 'POST') return await createInventory(request, env, actorName);
       // /api/inventory/lookup must be matched BEFORE the /api/inventory/:id regex below
       if (path === '/api/inventory/lookup' && method === 'GET') return await lookupInventoryByCode(request, env, actorName);
@@ -379,6 +462,15 @@ export default {
       const ish = path.match(/^\/api\/inventory\/([A-Za-z0-9_-]+)\/scan-history$/);
       if (ish && method === 'GET') return await itemScanHistory(ish[1], request, env);
 
+      if (path === '/api/labels/print-logs' && method === 'GET') {
+        return await listLabelPrintLogs(url, env);
+      }
+
+      const lpm = path.match(/^\/api\/labels\/([A-Za-z0-9_-]+)\/prints$/);
+      if (lpm && method === 'POST') {
+        return await recordLabelPrint(lpm[1], request, env, actorName);
+      }
+
       const lm = path.match(/^\/api\/labels\/([A-Za-z0-9_-]+)$/);
       if (lm) {
         const id = lm[1];
@@ -412,6 +504,12 @@ export default {
       const payRestore = path.match(/^\/api\/payments\/([^/]+)\/restore$/);
       if (payRestore && method === 'POST') return await restorePayment(payRestore[1], env, actorName);
 
+      if (path === '/api/quote-accessories' && method === 'GET')  return await listQuoteAccessories(url, env);
+      if (path === '/api/quote-accessories' && method === 'POST') return await createQuoteAccessory(request, env);
+      const qaccM = path.match(/^\/api\/quote-accessories\/([^/]+)$/);
+      if (qaccM && method === 'PATCH')  return await updateQuoteAccessory(qaccM[1], request, env);
+      if (qaccM && method === 'DELETE') return await deleteQuoteAccessory(qaccM[1], env);
+
       if (path === '/api/quotes' && method === 'POST') return await createQuote(request, env, ctx, actorName);
       if (path === '/api/quotes' && method === 'GET')  return await listQuotes(env);
       if (path === '/api/quotes/upload-image' && method === 'POST') return await uploadQuoteImage(request, env);
@@ -428,12 +526,32 @@ export default {
       const qdpaid = path.match(/^\/api\/quotes\/(\d+)\/deposit-paid$/);
       if (qdpaid && method === 'POST') return await quoteDepositPaid(Number(qdpaid[1]), request, env, ctx);
 
+      const qpt = path.match(/^\/api\/quotes\/(\d+)\/public-thread$/);
+      if (qpt && method === 'GET') return await getQuotePublicThread(Number(qpt[1]), request, env);
+
+      const qpr = path.match(/^\/api\/quotes\/(\d+)\/public-reply$/);
+      if (qpr && method === 'POST') return await postQuotePublicReply(Number(qpr[1]), request, env, ctx);
+
+      const qmsg = path.match(/^\/api\/quotes\/(\d+)\/messages$/);
+      if (qmsg) {
+        const id = Number(qmsg[1]);
+        if (method === 'GET') return await getAdminQuoteMessages(id, env);
+        if (method === 'POST') return await sendAdminQuoteMessage(id, request, env);
+      }
+
       const qim = path.match(/^\/api\/quotes\/(\d+)\/items$/);
       if (qim && method === 'POST') return await addQuoteItem(Number(qim[1]), request, env);
 
       const qiim = path.match(/^\/api\/quotes\/(\d+)\/items\/(\d+)$/);
       if (qiim && method === 'PATCH') return await updateQuoteItem(Number(qiim[1]), Number(qiim[2]), request, env);
       if (qiim && method === 'DELETE') return await deleteQuoteItemHandler(Number(qiim[1]), Number(qiim[2]), env);
+
+      const qam = path.match(/^\/api\/quotes\/(\d+)\/accessories$/);
+      if (qam && method === 'POST') return await addQuoteLineAccessory(Number(qam[1]), request, env);
+
+      const qaam = path.match(/^\/api\/quotes\/(\d+)\/accessories\/(\d+)$/);
+      if (qaam && method === 'PATCH')  return await updateQuoteLineAccessory(Number(qaam[1]), Number(qaam[2]), request, env);
+      if (qaam && method === 'DELETE') return await deleteQuoteLineAccessory(Number(qaam[1]), Number(qaam[2]), env);
 
       const qm = path.match(/^\/api\/quotes\/(\d+)$/);
       if (qm) {
@@ -494,6 +612,92 @@ export default {
       if (path === '/api/profile' && method === 'PUT') return await updateProfile(request, env, actorName);
       if (path === '/api/seed/reset' && method === 'POST') return await resetSeed(env, actorName);
 
+      // ─── Costing rates & thresholds ──────────────────────────────────────────
+      if (path === '/api/costing/settings' && method === 'GET') return await getCostingSettings(env);
+      if (path === '/api/costing/settings' && method === 'PATCH') return await updateCostingSettings(request, env);
+
+      // ─── AI Chat Concierge & Support Messages Inbox (@muy-rico.com) ──────────
+      if (path === '/api/chat' && method === 'POST') return await handlePublicChat(request, env);
+      if (path === '/api/support-messages' && method === 'POST') return await createSupportMessage(request, env, ctx);
+      if (path === '/api/support-messages' && method === 'GET') return await listSupportMessages(env, url);
+      const smReplyMatch = path.match(/^\/api\/support-messages\/(\d+)\/reply$/);
+      if (smReplyMatch && method === 'POST') return await replySupportMessage(Number(smReplyMatch[1]), request, env);
+      const smMatch = path.match(/^\/api\/support-messages\/(\d+)$/);
+      if (smMatch) {
+        if (method === 'PATCH') return await updateSupportMessage(Number(smMatch[1]), request, env);
+        if (method === 'DELETE') return await deleteSupportMessage(Number(smMatch[1]), env);
+      }
+
+      // ─── Weekly Sale & Rotating Drop ─────────────────────────────────────────
+      if (path === '/api/weekly-drops/current' && method === 'GET') return await getCurrentWeeklyDrop(env, url);
+      if (path === '/api/weekly-drops/current/order' && method === 'POST') return await createWeeklyDropOrder(request, env, actorName);
+      if (path === '/api/weekly-drops/notify' && method === 'POST') return await subscribeWeeklyDrop(request, env);
+      if (path === '/api/weekly-drops/track' && method === 'POST') return await trackWeeklyDropEvent(request, env);
+      if (path === '/api/weekly-drops/subscribers' && method === 'GET') return await listWeeklyDropSubscribers(env);
+      if (path === '/api/weekly-drops' && method === 'GET') return await listWeeklyDrops(env);
+      if (path === '/api/weekly-drops' && method === 'POST') return await createWeeklyDrop(request, env);
+      if (path === '/api/storefront-mode' && method === 'PUT') return await updateStorefrontMode(request, env);
+      const wdam = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)\/analytics$/);
+      if (wdam && method === 'GET') return await getWeeklyDropAnalytics(wdam[1], env);
+      const wdom = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)\/orders$/);
+      if (wdom && method === 'GET') return await listWeeklyDropOrders(wdom[1], env);
+      const wdm = path.match(/^\/api\/weekly-drops\/([A-Za-z0-9_-]+)$/);
+      if (wdm) {
+        if (method === 'PATCH') return await updateWeeklyDrop(wdm[1], request, env);
+        if (method === 'DELETE') return await deleteWeeklyDrop(wdm[1], env);
+      }
+
+      // ─── Coqui Prints Storefront & Custom Print Requests ─────────────────────
+      if (path === '/api/prints' && method === 'GET') return await listPublicPrints(env);
+      if (path === '/api/prints/upload-image' && method === 'POST') return await uploadPrintRequestImage(request, env);
+      if (path === '/api/prints/requests' && method === 'POST') return await createPrintRequest(request, env, ctx);
+      if (path === '/api/prints/requests' && method === 'GET') return await listPrintRequests(env, url);
+      const prm = path.match(/^\/api\/prints\/requests\/(\d+)$/);
+      if (prm) {
+        if (method === 'PATCH') return await updatePrintRequest(Number(prm[1]), request, env);
+        if (method === 'DELETE') return await deletePrintRequest(Number(prm[1]), env);
+      }
+
+      // ─── Market Day POS & WisePOS E Terminal ─────────────────────────────────
+      if (path === '/api/market/items' && method === 'GET') return await listMarketItems(env, url);
+      if (path === '/api/market/items' && method === 'POST') return await createMarketItem(request, env);
+      if (path === '/api/market/items/import-from-menu' && method === 'POST') return await importMarketItemsFromMenu(request, env);
+      const mim = path.match(/^\/api\/market\/items\/([A-Za-z0-9_-]+)$/);
+      if (mim) {
+        if (method === 'PATCH') return await updateMarketItem(mim[1], request, env, actorName);
+        if (method === 'DELETE') return await deleteMarketItem(mim[1], env);
+      }
+
+      if (path === '/api/market/stock-logs' && method === 'GET') return await listMarketStockLogs(url, env);
+
+      if (path === '/api/market/settings' && method === 'GET') return await getMarketSettings(env);
+      if (path === '/api/market/settings' && method === 'PATCH') return await updateMarketSettings(request, env);
+
+      if (path === '/api/market/expenses' && method === 'GET') return await listMarketExpenses(url, env);
+      const mem = path.match(/^\/api\/market\/expenses\/(\d{4}-\d{2}-\d{2})$/);
+      if (mem && method === 'PUT') return await upsertMarketExpense(mem[1], request, env);
+
+      if (path === '/api/market/terminal/readers' && method === 'GET') return await listMarketTerminalReaders(url, env);
+      if (path === '/api/market/terminal/readers' && method === 'POST') return await registerMarketTerminalReader(request, env);
+      if (path === '/api/market/terminal/tipping-status' && method === 'GET') return await getMarketTerminalTippingStatus(url, env);
+      if (path === '/api/market/terminal/sync-tipping' && method === 'POST') return await syncMarketTerminalTipping(request, env);
+
+      if (path === '/api/market/sales' && method === 'GET') return await listMarketSales(url, env);
+      if (path === '/api/market/sales' && method === 'POST') return await createMarketSale(request, env, ctx, actorName, isLocal);
+      if (path === '/api/market/sales/test-data' && method === 'DELETE') return await clearMarketTestSales(env);
+
+      const mssm = path.match(/^\/api\/market\/sales\/(\d+)\/(terminal-status|simulate-tap|cancel-terminal|stripe-paid|send-receipt|void)$/);
+      if (mssm) {
+        const saleId = Number(mssm[1]);
+        const action = mssm[2];
+        if (action === 'terminal-status' && method === 'GET') return await getMarketTerminalStatus(saleId, url, env, ctx, isLocal);
+        if (action === 'simulate-tap' && method === 'POST') return await simulateMarketTap(saleId, request, env, ctx, isLocal);
+        if (action === 'cancel-terminal' && method === 'POST') return await cancelMarketTerminalSale(saleId, env);
+        if (action === 'stripe-paid' && method === 'POST') return await handleMarketStripePaidWebhook(saleId, request, env, ctx, isLocal);
+        if (action === 'send-receipt' && method === 'POST') return await sendMarketReceiptEndpoint(saleId, request, env, isLocal);
+        if (action === 'void' && method === 'POST') return await voidMarketSale(saleId, request, env, actorName);
+      }
+
       return json({ error: 'Not found' }, 404);
     } catch (err) {
       console.error(err);
@@ -501,7 +705,23 @@ export default {
     }
   },
 
+  async email(message, env, ctx) {
+    await handleInboundEmail(message, env, ctx);
+  },
+
   async scheduled(event, env, ctx) {
+    const nowIso = new Date().toISOString();
+    // Expire stale 15-minute weekly drop holds so stock & waves open back up
+    await env.DB.prepare(
+      "UPDATE weekly_drop_reservations SET status = 'expired' WHERE status = 'held' AND expires_at <= ?"
+    ).bind(nowIso).run();
+    // Clean up abandoned awaiting_payment weekly drop orders older than 2 hours
+    await env.DB.prepare(
+      "DELETE FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE weekly_drop_id IS NOT NULL AND status = 'awaiting_payment' AND created_at < datetime('now', '-2 hours'))"
+    ).run();
+    await env.DB.prepare(
+      "DELETE FROM orders WHERE weekly_drop_id IS NOT NULL AND status = 'awaiting_payment' AND created_at < datetime('now', '-2 hours')"
+    ).run();
     // Delete expired awaiting_payment orders older than 24 hours + their events
     await env.DB.prepare(
       "DELETE FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE status = 'awaiting_payment' AND created_at < datetime('now', '-24 hours'))"
@@ -542,9 +762,21 @@ function emailFromAccessCookie(request) {
 
 function describeUserAgent(ua) {
   if (!ua) return 'Device';
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
-  const m = /(Chrome|CriOS|Firefox|FxiOS|Safari|EdgiOS)/i.exec(ua);
-  return `${isIOS ? 'iPhone' : 'Device'} · ${m ? m[1] : 'Browser'}`;
+  let device = 'Device';
+  if (/iPad/i.test(ua)) device = 'iPad';
+  else if (/iPhone|iPod/i.test(ua)) device = 'iPhone';
+  else if (/Android/i.test(ua)) device = 'Android';
+  else if (/Macintosh|Mac OS X/i.test(ua)) device = 'Mac';
+  else if (/Windows/i.test(ua)) device = 'Windows';
+  else if (/Linux/i.test(ua)) device = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg|EdgiOS|EdgA/i.test(ua)) browser = 'Edge';
+  else if (/CriOS|Chrome/i.test(ua)) browser = 'Chrome';
+  else if (/FxiOS|Firefox/i.test(ua)) browser = 'Firefox';
+  else if (/Safari/i.test(ua)) browser = 'Safari';
+
+  return `${device} · ${browser}`;
 }
 
 async function mintDeviceTokenHandler(request, env, actorEmail) {
@@ -553,23 +785,50 @@ async function mintDeviceTokenHandler(request, env, actorEmail) {
   const label = typeof body.label === 'string' && body.label.trim()
     ? body.label.trim().slice(0, 100)
     : describeUserAgent(request.headers.get('User-Agent'));
-  const { token, expiresAt } = await mintDeviceToken(env, actorEmail, label);
-  return json({ token, expiresAt });
+  const { id, token, expiresAt } = await mintDeviceToken(env, actorEmail, label);
+  return json({ id, token, expiresAt, email: actorEmail, label, ttlDays: TOKEN_TTL_DAYS });
 }
 
-async function verifyTokenHandler(request, env, actorEmail) {
+async function verifyTokenHandler(request, env, actorEmail, authDevice = null) {
   if (!actorEmail) return json({ error: 'Unauthorized' }, 401);
-  const bearer = (request.headers.get('Authorization') || '').trim();
-  if (bearer.toLowerCase().startsWith('bearer ')) {
-    const record = await resolveDeviceToken(env, bearer.slice(7).trim());
-    if (record) return json({ email: record.email, expiresAt: record.expiresAt });
+  let record = authDevice;
+  if (!record) {
+    const bearer = (request.headers.get('Authorization') || '').trim();
+    if (bearer.toLowerCase().startsWith('bearer ')) {
+      record = await resolveDeviceToken(env, bearer.slice(7).trim());
+    }
   }
-  return json({ email: actorEmail });
+  if (record) {
+    return json({
+      email: record.email,
+      id: record.id,
+      label: record.label,
+      expiresAt: record.expiresAt,
+      ttlDays: TOKEN_TTL_DAYS,
+    });
+  }
+  return json({
+    email: actorEmail,
+    id: null,
+    label: null,
+    expiresAt: null,
+    ttlDays: TOKEN_TTL_DAYS,
+  });
 }
 
 async function listDevicesHandler(env, actorEmail) {
   if (!actorEmail) return json({ error: 'Unauthorized' }, 401);
   return json({ devices: await listDevices(env, actorEmail) });
+}
+
+async function renameDeviceHandler(request, env, actorEmail, id) {
+  if (!actorEmail) return json({ error: 'Unauthorized' }, 401);
+  const body = await request.json().catch(() => ({}));
+  const label = typeof body.label === 'string' ? body.label.trim().slice(0, 100) : '';
+  if (!label) return json({ error: 'Device name is required' }, 400);
+  const ok = await renameDevice(env, actorEmail, id, label);
+  if (!ok) return json({ error: 'Device not found' }, 404);
+  return json({ ok: true, id, label });
 }
 
 async function revokeDeviceHandler(request, env, actorEmail, path) {
@@ -1077,6 +1336,12 @@ async function updateOrder(id, request, env, ctx, actor) {
     ctx.waitUntil(notifyOrderRescheduled(env, orderForNotify, pickupMoved.old, pickupMoved.new));
   }
 
+  if (body.status === 'cancelled') {
+    await env.DB.prepare(
+      "UPDATE weekly_drop_reservations SET status = 'cancelled' WHERE order_id = ? AND status IN ('held', 'paid')"
+    ).bind(id).run();
+  }
+
   return json({ ok: true }, 200);
 }
 
@@ -1220,16 +1485,36 @@ async function markOrderPaid(id, request, env, ctx) {
       `).bind(id, 'system').run();
     }
 
-    // Re-read order with email + language for notifications
+    // Confirm any weekly drop reservations held by this order
+    if (order.weekly_drop_id) {
+      await env.DB.prepare(
+        "UPDATE weekly_drop_reservations SET status = 'paid' WHERE order_id = ?"
+      ).bind(id).run();
+    }
+
+    // Re-read order with email + language + fulfillment fields for notifications
     const updatedOrder = await env.DB.prepare(
-      'SELECT id, customer_name, email, language, items_json, total_cents, pickup_date, pickup_time, payment_method, payment_sub_method, payment_status, status, created_at FROM orders WHERE id = ?'
+      'SELECT id, customer_name, email, phone, language, items_json, subtotal_cents, discount_cents, total_cents, pickup_date, pickup_time, payment_method, payment_sub_method, payment_status, status, created_at, weekly_drop_id, fulfillment_type, fulfillment_slot_id, fulfillment_label, delivery_address, delivery_zip, delivery_zone_name, delivery_fee_cents FROM orders WHERE id = ?'
     ).bind(id).first();
+
+    let confirmOpts = {};
+    if (updatedOrder?.weekly_drop_id) {
+      const dropRow = await env.DB.prepare(
+        'SELECT pickup_address_full, meetup_location FROM weekly_drops WHERE id = ?'
+      ).bind(updatedOrder.weekly_drop_id).first();
+      if (dropRow) {
+        confirmOpts = {
+          pickupAddressFull: dropRow.pickup_address_full || '',
+          meetupLocation: dropRow.meetup_location || '',
+        };
+      }
+    }
 
     // Fire owner notification + customer confirmation email in background
     if (ctx) {
       ctx.waitUntil(notifyOrderPaid(env, updatedOrder, id, method));
       ctx.waitUntil((async () => {
-        const result = await sendCustomerConfirmation(env, updatedOrder);
+        const result = await sendCustomerConfirmation(env, updatedOrder, confirmOpts);
         await logReceipt(env, updatedOrder, result, id);
       })());
       // Labels were deferred for awaiting_payment orders — generate them now
@@ -1394,27 +1679,63 @@ async function notifyOrderPaid(env, order, id, method) {
   const customer = order.customer_name.trim();
   const total = order.total_cents ? '$' + (order.total_cents / 100).toFixed(2) : '—';
   let itemsStr = '';
-  try { itemsStr = JSON.parse(order.items_json).map(i => `${i.qty}× ${i.name}`).join(', '); } catch { itemsStr = order.items_json; }
+  try {
+    itemsStr = JSON.parse(order.items_json).map((i) => {
+      const b = formatItemBreakdown(i, true);
+      return `${i.qty}× ${i.name}${b ? ` (${b})` : ''}`;
+    }).join(', ');
+  } catch { itemsStr = order.items_json; }
   const date = order.pickup_date || '—';
   const time = order.pickup_time || '—';
   const paymentLabel = method.charAt(0).toUpperCase() + method.slice(1);
+  const fulfillmentLine = order.fulfillment_label
+    ? `🚗 ${order.fulfillment_label}${order.delivery_address ? ' · ' + order.delivery_address + (order.delivery_zip ? ' ' + order.delivery_zip : '') : ''}`
+    : '';
   const msg = [
-    `✅ Order #${id} — PAID`,
+    order.weekly_drop_id ? `🥖 Weekly Order #${id} — PAID` : `✅ Order #${id} — PAID`,
     `👤 ${customer}`,
     `📦 ${itemsStr}`,
     `💰 ${total}`,
     `📅 ${date} ${time}`,
+    fulfillmentLine,
     `💳 ${paymentLabel}`,
     `🆔 #${id}`,
     `📧 ${order.email || '—'}`,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 
   if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
     notifyTelegram(env, msg);
   }
   if (env.EMAIL_RECIPIENT && env.RESEND_API_KEY) {
-    notifyEmail(env, msg, id, { customer, itemsStr, total, date, time, paymentLabel, actor: 'system' });
+    notifyEmail(env, msg, id, {
+      customer,
+      itemsStr,
+      total,
+      date,
+      time: fulfillmentLine ? `${time} (${order.fulfillment_label})` : time,
+      paymentLabel,
+      actor: 'system',
+    });
   }
+}
+
+async function resolveWeeklyReceiptOpts(env, order, opts = {}) {
+  if (!order?.weekly_drop_id || (opts.pickupAddressFull !== undefined && opts.meetupLocation !== undefined)) {
+    return opts;
+  }
+  try {
+    const dropRow = await env.DB.prepare(
+      'SELECT pickup_address_full, meetup_location FROM weekly_drops WHERE id = ?'
+    ).bind(order.weekly_drop_id).first();
+    if (dropRow) {
+      return {
+        ...opts,
+        pickupAddressFull: opts.pickupAddressFull ?? (dropRow.pickup_address_full || ''),
+        meetupLocation: opts.meetupLocation ?? (dropRow.meetup_location || ''),
+      };
+    }
+  } catch { /* fallback to passed opts */ }
+  return opts;
 }
 
 async function sendCustomerConfirmation(env, order, opts = {}) {
@@ -1424,6 +1745,7 @@ async function sendCustomerConfirmation(env, order, opts = {}) {
     return { ok: false };
   }
 
+  opts = await resolveWeeklyReceiptOpts(env, order, opts);
   const isEn = order.language === 'en';
   const html = buildReceiptHtml(order, isEn, opts);
 
@@ -1441,8 +1763,27 @@ async function sendCustomerConfirmation(env, order, opts = {}) {
   let textItems = '';
   try {
     const items = JSON.parse(order.items_json);
-    textItems = items.map(i => `${i.qty} x ${isEn ? (i.name_en || i.name) : (i.name_es || i.name)} — $${(i.qty * i.price).toFixed(2)}`).join('\n');
+    textItems = items.map(i => {
+      const name = isEn ? (i.name_en || i.name) : (i.name_es || i.name);
+      const b = formatItemBreakdown(i, isEn);
+      return `${i.qty} x ${name} — $${(i.qty * i.price).toFixed(2)}${b ? ` (${b})` : ''}`;
+    }).join('\n');
   } catch { textItems = order.items_json; }
+  const deliveryFeeCents = Number(order.delivery_fee_cents) || 0;
+  const fulfillmentText = order.fulfillment_label
+    ? [
+        `${isEn ? 'Fulfillment' : 'Entrega / Recogida'}: ${order.fulfillment_label}`,
+        order.fulfillment_type === 'pickup' && order.payment_status === 'paid' && opts.pickupAddressFull
+          ? `${isEn ? 'Address' : 'Dirección'}: ${opts.pickupAddressFull}`
+          : '',
+        order.fulfillment_type === 'meetup' && (opts.meetupLocation || order.delivery_address)
+          ? `${isEn ? 'Meetup Spot' : 'Punto de Entrega'}: ${opts.meetupLocation || order.delivery_address}`
+          : '',
+        order.fulfillment_type === 'delivery' && order.delivery_address
+          ? `${isEn ? 'Delivery Address' : 'Dirección de Entrega'}: ${order.delivery_address}${order.delivery_zip ? ' ' + order.delivery_zip : ''}`
+          : '',
+      ].filter(Boolean)
+    : [];
   const text = [
     `Muy Rico Bakery — ${L.receipt}`,
     ``,
@@ -1453,15 +1794,17 @@ async function sendCustomerConfirmation(env, order, opts = {}) {
     `${L.payment}: ${methodLabel}`,
     `${L.statusLabel}: ${statusLabel}`,
     `${L.pickup}: ${order.pickup_date || '—'}${order.pickup_time ? ' ' + order.pickup_time : ''}`,
+    ...fulfillmentText,
     `Order: #${order.id}`,
     ``,
     textItems,
     ``,
+    deliveryFeeCents > 0 ? `${isEn ? 'Delivery / Meetup Fee' : 'Cargo de Entrega'}: $${(deliveryFeeCents / 100).toFixed(2)}` : null,
     `${L.total}: ${total}`,
     ``,
     L.contact,
     L.footer,
-  ].join('\n');
+  ].filter((line) => line !== null).join('\n');
 
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -1596,7 +1939,8 @@ async function getReceiptHtml(id, env, url) {
   else if (langParam === 'es') isEn = false;
   if (order) order = { ...order, language: isEn ? 'en' : 'es' };
 
-  const html = buildReceiptHtml(order, isEn);
+  const receiptOpts = await resolveWeeklyReceiptOpts(env, order, {});
+  const html = buildReceiptHtml(order, isEn, receiptOpts);
   const togglePath = url?.pathname || `/api/receipts/${id}/html`;
   const autoPrint = !url?.searchParams?.has('lang');
 
@@ -1751,6 +2095,9 @@ async function sendReceiptsForOrders(request, env, actor) {
 async function cancelOrder(id, env, actor) {
   const r = await env.DB.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ?`).bind(id).run();
   if (!r.meta.changes) return json({ error: 'Not found' }, 404);
+  await env.DB.prepare(
+    "UPDATE weekly_drop_reservations SET status = 'cancelled' WHERE order_id = ? AND status IN ('held', 'paid')"
+  ).bind(id).run();
   await env.DB.prepare(`
     INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, 'order:cancelled')
   `).bind(id, actor).run();
@@ -1758,7 +2105,8 @@ async function cancelOrder(id, env, actor) {
 }
 
 async function deleteOrder(id, env, actor) {
-  // Hard-delete: remove order events first (foreign key), then the order row itself.
+  // Hard-delete: remove order events & weekly reservations first, then the order row itself.
+  await env.DB.prepare(`DELETE FROM weekly_drop_reservations WHERE order_id = ?`).bind(id).run();
   await env.DB.prepare(`DELETE FROM order_events WHERE order_id = ?`).bind(id).run();
   const r = await env.DB.prepare(`DELETE FROM orders WHERE id = ?`).bind(id).run();
   if (!r.meta.changes) return json({ error: 'Not found' }, 404);
@@ -1824,7 +2172,7 @@ function migrateFlavorGroups(v) {
 const ALLOWED_IMG = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMG_BYTES = 5 * 1024 * 1024;
 
-async function uploadImage(request, env) {
+async function uploadImage(request, env, urlObj, isLocal = false) {
   try {
     const form = await request.formData();
     const file = form.get('file');
@@ -1842,13 +2190,34 @@ async function uploadImage(request, env) {
     await env.IMAGES_BUCKET.put(key, file.stream(), {
       httpMetadata: { contentType: file.type },
     });
-    const url = `https://pub-${env.R2_PUBLIC_ID || '71c703c51efd43de8dde4439bd02a8af'}.r2.dev/${key}`;
+    const publicUrl = isLocal && urlObj
+      ? `${urlObj.origin}/api/uploads/${key}`
+      : `https://pub-${env.R2_PUBLIC_ID || '71c703c51efd43de8dde4439bd02a8af'}.r2.dev/${key}`;
 
-
-    return json({ url }, 200);
+    return json({ url: publicUrl }, 200);
   } catch (e) {
     return json({ error: String(e) }, 500);
   }
+}
+
+async function serveUploadedImage(path, env) {
+  const key = path.slice('/api/uploads/'.length);
+  if (!key || key.includes('..')) {
+    return json({ error: 'Invalid image path' }, 400);
+  }
+  const obj = await env.IMAGES_BUCKET.get(key);
+  if (!obj) {
+    return json({ error: 'Image not found' }, 404);
+  }
+  const contentType = obj.httpMetadata?.contentType || 'application/octet-stream';
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=31536000',
+      ...CORS,
+    },
+  });
 }
 
 function parseRecipe(v) {
@@ -1934,6 +2303,7 @@ const PRODUCT_FIELDS = [
   'active', 'ingredients', 'allergens',
   'flavors', 'pack_sizes', 'recipe', 'display_order', 'auto_generate_label',
   'featured', 'show_online', 'flavor_deduction_map',
+  'batch_yield', 'labor_minutes', 'packaging_cost_cents', 'label_cost_cents', 'overhead_cost_cents',
 ];
 
 async function createProduct(request, env, actor) {
@@ -1955,8 +2325,9 @@ async function createProduct(request, env, actor) {
     await env.DB.prepare(`
       INSERT INTO products
         (id, name, name_es, description, description_es, category, price, cost,
-         sku, emoji, image_url, active, ingredients, allergens, flavors, pack_sizes, recipe, display_order, auto_generate_label, featured, show_online, flavor_deduction_map)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         sku, emoji, image_url, active, ingredients, allergens, flavors, pack_sizes, recipe, display_order, auto_generate_label, featured, show_online, flavor_deduction_map,
+         batch_yield, labor_minutes, packaging_cost_cents, label_cost_cents, overhead_cost_cents)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       body.id,
       body.name,
@@ -1980,6 +2351,11 @@ async function createProduct(request, env, actor) {
       body.featured ? 1 : 0,
       body.show_online === false ? 0 : 1,
       body.flavor_deduction_map ? (typeof body.flavor_deduction_map === 'string' ? body.flavor_deduction_map : JSON.stringify(body.flavor_deduction_map)) : null,
+      Math.max(1, Math.round(Number(body.batch_yield) || 1)),
+      Math.max(0, Math.round(Number(body.labor_minutes) || 0)),
+      Math.max(0, Math.round(Number(body.packaging_cost_cents) || 0)),
+      Math.max(0, Math.round(Number(body.label_cost_cents) || 0)),
+      Math.max(0, Math.round(Number(body.overhead_cost_cents) || 0)),
     ).run();
   } catch (err) {
     return json({ error: String(err) }, 400);
@@ -2012,6 +2388,10 @@ async function updateProduct(id, request, env, actor) {
     if (f === 'recipe')  val = parseRecipe(val);
     if (f === 'flavor_deduction_map') val = val ? (typeof val === 'string' ? val : JSON.stringify(val)) : null;
     if (f === 'price' || f === 'cost' || f === 'display_order') val = Number(val) || 0;
+    if (f === 'batch_yield') val = Math.max(1, Math.round(Number(val) || 1));
+    if (f === 'labor_minutes' || f === 'packaging_cost_cents' || f === 'label_cost_cents' || f === 'overhead_cost_cents') {
+      val = Math.max(0, Math.round(Number(val) || 0));
+    }
     sets.push(`${f} = ?`);
     binds.push(val);
   }
@@ -2362,8 +2742,12 @@ const INVENTORY_FIELDS = [
   'reorder_level', 'cost_per_unit', 'supplier',
   'ingredients_label', 'allergens', 'unit_weight',
   'active', 'barcode', 'nutrition_source', 'nutrition_fetched_at',
-  'group_id',
+  'group_id', 'scope',
 ];
+
+function normalizeInventoryScope(v) {
+  return v === 'market_day' ? 'market_day' : 'website';
+}
 
 function parseAllergens(v) {
   if (v == null || v === '') return '[]';
@@ -2375,7 +2759,16 @@ function parseAllergens(v) {
   return JSON.stringify(String(v).split(',').map((s) => s.trim()).filter(Boolean));
 }
 
-async function listInventory(env) {
+async function listInventory(env, request) {
+  const scopeParam = request ? new URL(request.url).searchParams.get('scope') : null;
+  if (scopeParam === 'website' || scopeParam === 'market_day') {
+    const { results } = await env.DB.prepare(`
+      SELECT * FROM inventory
+      WHERE active = 1 AND scope = ?
+      ORDER BY category ASC, name ASC
+    `).bind(scopeParam).all();
+    return json({ inventory: results }, 200);
+  }
   const { results } = await env.DB.prepare(`
     SELECT * FROM inventory
     WHERE active = 1
@@ -2702,8 +3095,8 @@ async function createInventory(request, env, actor) {
       INSERT INTO inventory
         (id, name, category, quantity, unit, reorder_level, cost_per_unit, supplier,
          ingredients_label, allergens, unit_weight, active, barcode,
-         nutrition_source, nutrition_fetched_at, group_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         nutrition_source, nutrition_fetched_at, group_id, scope)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       body.id,
       body.name,
@@ -2721,6 +3114,7 @@ async function createInventory(request, env, actor) {
       body.nutrition_source || null,
       body.nutrition_fetched_at || null,
       body.group_id || null,
+      normalizeInventoryScope(body.scope),
     ).run();
   } catch (err) {
     const msg = String(err);
@@ -2769,6 +3163,7 @@ async function updateInventoryItem(id, request, env, actor) {
     if (body[f] === undefined) continue;
     let val = body[f];
     if (f === 'active') val = val ? 1 : 0;
+    if (f === 'scope') val = normalizeInventoryScope(val);
     if (f === 'allergens') val = parseAllergens(val);
     if (f === 'quantity' || f === 'reorder_level' || f === 'cost_per_unit' || f === 'unit_weight') {
       val = val === null || val === '' ? null : Number(val);
@@ -3281,7 +3676,7 @@ const LABEL_FIELDS = [
   'elements', 'website_url', 'orientation',
   'disclaimer_variant', 'product_type', 'net_weight_us', 'net_weight_metric',
   'allergen_tags', 'no_allergens_confirmed', 'nutrient_claim', 'bg_image', 'avery_preset',
-  'template_kind', 'product_id',
+  'template_kind', 'product_id', 'linked_market_item_id',
 ];
 
 // FDA major allergens for auto-tagging from allergen text
@@ -3695,6 +4090,7 @@ async function createLabelTemplate(request, env, actor) {
   for (const f of LABEL_FIELDS) {
     let val = getBodyField(body, f) ?? null;
     if (f === 'template_kind') val = val || 'custom';
+    if (f === 'linked_market_item_id') val = val ? String(val).trim() || null : null;
     if (f === 'show_price' || f === 'show_best_by' || f === 'show_disclaimer') val = val ? 1 : 0;
     if (f === 'best_by_days' || f === 'label_width' || f === 'label_height' || f === 'display_order') val = val === null || val === '' ? 0 : Number(val);
     if (f === 'elements' && typeof val === 'object' && val !== null) val = JSON.stringify(val);
@@ -3723,6 +4119,7 @@ async function updateLabelTemplate(id, request, env, actor) {
     const valInBody = getBodyField(body, f);
     if (valInBody === undefined) continue;
     let val = valInBody;
+    if (f === 'linked_market_item_id') val = val ? String(val).trim() || null : null;
     if (f === 'show_price' || f === 'show_best_by' || f === 'show_disclaimer') val = val ? 1 : 0;
     if (f === 'best_by_days' || f === 'label_width' || f === 'label_height' || f === 'display_order') val = val === null || val === '' ? null : Number(val);
     if (f === 'elements' && typeof val === 'object' && val !== null) val = JSON.stringify(val);
@@ -3743,6 +4140,149 @@ async function deleteLabelTemplate(id, env, actor) {
   const r = await env.DB.prepare(`UPDATE label_templates SET active = 0, updated_at = datetime('now') WHERE id = ?`).bind(id).run();
   if (!r.meta.changes) return json({ error: 'Not found' }, 404);
   return json({ ok: true }, 200);
+}
+
+async function recordLabelPrint(labelId, request, env, actorName) {
+  const body = await request.json().catch(() => ({}));
+  const rawCopies = Math.round(Number(body.copies) || 1);
+  const copies = Math.max(1, Math.min(500, Number.isFinite(rawCopies) ? rawCopies : 1));
+  const method = ['bluetooth', 'browser', 'pdf'].includes(body.method) ? body.method : 'bluetooth';
+  const isReprint = Boolean(body.is_reprint);
+  const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 200) : null;
+
+  const labelRow = labelId && labelId !== 'new'
+    ? await env.DB.prepare('SELECT id, name, linked_market_item_id FROM label_templates WHERE id = ?').bind(labelId).first()
+    : null;
+  const labelName = String(labelRow?.name || body.label_name || 'Untitled Label').trim().slice(0, 120) || 'Untitled Label';
+
+  const resolvedItemId = body.linked_market_item_id !== undefined
+    ? (body.linked_market_item_id ? String(body.linked_market_item_id).trim() || null : null)
+    : (labelRow?.linked_market_item_id || null);
+
+  const syncRequested = body.sync_stock !== false;
+  let stockDelta = 0;
+  let updatedItem = null;
+
+  if (!isReprint && syncRequested && resolvedItemId) {
+    const itemRow = await env.DB.prepare(
+      `SELECT mi.*, COALESCE(NULLIF(TRIM(mi.image_url), ''), p.image_url) AS resolved_image_url
+       FROM market_items mi
+       LEFT JOIN products p ON p.id = mi.source_product_id
+       WHERE mi.id = ?`
+    ).bind(resolvedItemId).first();
+
+    if (itemRow) {
+      const isBundle = normalizeBundleItems(itemRow.bundle_items_json, itemRow.id).length > 0;
+      const calc = computeLabelPrintStockUpdate({
+        currentStockQty: itemRow.stock_qty,
+        copies,
+        isReprint,
+        syncStock: syncRequested,
+        isBundle,
+      });
+      if (calc.stockDelta > 0) {
+        stockDelta = calc.stockDelta;
+        await env.DB.prepare(
+          `UPDATE market_items
+           SET stock_qty = ?, updated_at = datetime('now')
+           WHERE id = ?`
+        ).bind(calc.nextStockQty, resolvedItemId).run();
+
+        await insertMarketStockLog(env, {
+          marketItemId: resolvedItemId,
+          itemName: itemRow.name,
+          previousQty: itemRow.stock_qty != null ? Number(itemRow.stock_qty) : null,
+          newQty: calc.nextStockQty,
+          delta: stockDelta,
+          source: 'label_print',
+          refId: labelId,
+          note: note || `Printed ${copies} "${labelName}" label${copies === 1 ? '' : 's'} (${method})`,
+          actor: actorName || null,
+        });
+
+        const freshItem = await env.DB.prepare(
+          `SELECT mi.*, COALESCE(NULLIF(TRIM(mi.image_url), ''), p.image_url) AS resolved_image_url
+           FROM market_items mi
+           LEFT JOIN products p ON p.id = mi.source_product_id
+           WHERE mi.id = ?`
+        ).bind(resolvedItemId).first();
+        if (freshItem) {
+          updatedItem = normalizeMarketItemRow({ ...freshItem, image_url: freshItem.resolved_image_url });
+        }
+      }
+    }
+  }
+
+  const ins = await env.DB.prepare(
+    `INSERT INTO label_print_logs
+      (label_id, label_name, linked_market_item_id, copies, method, is_reprint, stock_delta, actor, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    labelId || 'new',
+    labelName,
+    resolvedItemId,
+    copies,
+    method,
+    isReprint ? 1 : 0,
+    stockDelta,
+    actorName || null,
+    note,
+  ).run();
+
+  const logId = ins.meta?.last_row_id;
+  const logRow = logId
+    ? await env.DB.prepare('SELECT * FROM label_print_logs WHERE id = ?').bind(logId).first()
+    : null;
+
+  return json({
+    ok: true,
+    log: logRow
+      ? {
+          ...logRow,
+          id: Number(logRow.id),
+          copies: Number(logRow.copies),
+          is_reprint: Boolean(Number(logRow.is_reprint)),
+          stock_delta: Number(logRow.stock_delta),
+        }
+      : null,
+    updated_item: updatedItem,
+  }, 201);
+}
+
+async function listLabelPrintLogs(url, env) {
+  const labelId = url.searchParams.get('label_id');
+  const marketItemId = url.searchParams.get('market_item_id');
+  const limit = Math.max(1, Math.min(200, Math.round(Number(url.searchParams.get('limit')) || 50)));
+
+  const clauses = [];
+  const binds = [];
+  if (labelId) {
+    clauses.push('lpl.label_id = ?');
+    binds.push(labelId);
+  }
+  if (marketItemId) {
+    clauses.push('lpl.linked_market_item_id = ?');
+    binds.push(marketItemId);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { results } = await env.DB.prepare(
+    `SELECT lpl.*, mi.name AS linked_item_name
+     FROM label_print_logs lpl
+     LEFT JOIN market_items mi ON mi.id = lpl.linked_market_item_id
+     ${where}
+     ORDER BY lpl.created_at DESC, lpl.id DESC
+     LIMIT ?`
+  ).bind(...binds, limit).all();
+
+  return json({
+    logs: (results || []).map((row) => ({
+      ...row,
+      id: Number(row.id),
+      copies: Number(row.copies) || 0,
+      is_reprint: Boolean(Number(row.is_reprint)),
+      stock_delta: Number(row.stock_delta) || 0,
+    })),
+  });
 }
 
 // ─── Business profile (singleton) ────────────────────────────────────────────
@@ -3863,6 +4403,7 @@ const QUOTE_FIELDS = [
   'quoted_price', 'admin_notes', 'converted_order_id',
   'inspiration',
   'public_token', 'deposit_paid_cents', 'deposit_paid_at', 'deposit_method', 'deposit_ref',
+  'deposit_percent',
   'created_at', 'updated_at',
 ];
 
@@ -3906,10 +4447,42 @@ function rowToQuote(r) {
     deposit_paid_cents: r.deposit_paid_cents,
     deposit_paid_at: r.deposit_paid_at,
     deposit_method: r.deposit_method,
+    // Down payment required to confirm the quote: 100 = payment in full.
+    deposit_percent: quoteDepositPercent(r),
     created_at: r.created_at,
     updated_at: r.updated_at,
     items: [], // placeholder, populated by getQuoteItems()
+    accessories: [], // placeholder, populated by getQuoteAccessories()
   };
+}
+
+function validateOptionalPriceCents(val) {
+  if (val === undefined || val === null || val === '') return { ok: true, value: null };
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+    return { ok: false, error: 'price_cents must be a non-negative integer or null' };
+  }
+  return { ok: true, value: n };
+}
+
+function validateAccessoryPayload(acc, { partial = false } = {}) {
+  if (!acc || typeof acc !== 'object') return 'Invalid accessory payload';
+  if (!partial || acc.name !== undefined) {
+    if (typeof acc.name !== 'string' || !acc.name.trim()) return 'Accessory name is required';
+  }
+  if (!partial || acc.qty !== undefined) {
+    const qty = acc.qty === undefined ? 1 : Number(acc.qty);
+    if (!Number.isFinite(qty) || qty < 1 || !Number.isInteger(qty)) {
+      return 'Accessory qty must be a positive integer';
+    }
+  }
+  if (!partial || acc.unit_price_cents !== undefined) {
+    const p = acc.unit_price_cents === undefined ? 0 : Number(acc.unit_price_cents);
+    if (!Number.isFinite(p) || p < 0 || !Number.isInteger(p)) {
+      return 'Accessory unit_price_cents must be a non-negative integer';
+    }
+  }
+  return null;
 }
 
 async function createQuote(request, env, ctx, actor) {
@@ -3923,21 +4496,31 @@ async function createQuote(request, env, ctx, actor) {
     }
 
     // Validate product types
-    const validTypes = ['cake', 'cakepops', 'cupcakes', 'custom'];
+    const validTypes = ['cake', 'cakepops', 'cupcakes', 'product', 'custom'];
+    const isAdmin = !!actor && actor !== 'website' && actor !== 'unknown';
     for (const item of body.items) {
       if (!item.product_type || !validTypes.includes(item.product_type)) {
-        return json({ error: `Invalid product_type: ${item.product_type}. Must be cake, cakepops, cupcakes, or custom` }, 400);
+        return json({ error: `Invalid product_type: ${item.product_type}. Must be cake, cakepops, cupcakes, product, or custom` }, 400);
       }
       if (!item.details || typeof item.details !== 'object') {
         return json({ error: 'Item details must be an object' }, 400);
       }
-      if (item.product_type === 'custom' && (typeof item.details.name !== 'string' || !item.details.name.trim())) {
-        return json({ error: 'Custom items require a name in details' }, 400);
+      if ((item.product_type === 'custom' || item.product_type === 'product') && (typeof item.details.name !== 'string' || !item.details.name.trim())) {
+        return json({ error: `${item.product_type === 'product' ? 'Product' : 'Custom'} items require a name in details` }, 400);
+      }
+      if (isAdmin && item.price_cents !== undefined && item.price_cents !== null) {
+        const pv = validateOptionalPriceCents(item.price_cents);
+        if (!pv.ok) return json({ error: pv.error }, 400);
       }
     }
 
-    // Admin-created quotes may carry an instant price; website submissions never do.
-    const isAdmin = !!actor && actor !== 'website' && actor !== 'unknown';
+    // Admin-created quotes may carry an instant price and accessories; website submissions never do.
+    const rawAccessories = isAdmin && Array.isArray(body.accessories) ? body.accessories : [];
+    for (const acc of rawAccessories) {
+      const accErr = validateAccessoryPayload(acc);
+      if (accErr) return json({ error: accErr }, 400);
+    }
+
     let quotedPrice = null;
     if (body.quoted_price !== undefined && body.quoted_price !== null) {
       const qp = Number(body.quoted_price);
@@ -3947,10 +4530,10 @@ async function createQuote(request, env, ctx, actor) {
       quotedPrice = Math.round(qp);
     }
 
-    // Extract cake_flavor from first item for back-compat (custom items fall back to their name)
+    // Extract cake_flavor from first item for back-compat (custom/product items fall back to their name)
     const firstItem = body.items[0];
     const firstItemDetails = firstItem.details;
-    const cakeFlavor = firstItemDetails.cake_flavor || firstItemDetails.flavor || (firstItem.product_type === 'custom' ? (firstItemDetails.name || '') : '') || '';
+    const cakeFlavor = firstItemDetails.cake_flavor || firstItemDetails.flavor || ((firstItem.product_type === 'custom' || firstItem.product_type === 'product') ? (firstItemDetails.name || '') : '') || '';
 
     const toppings = Array.isArray(body.toppings) ? JSON.stringify(body.toppings) : '[]';
     const dietary = Array.isArray(body.dietary) ? JSON.stringify(body.dietary) : '[]';
@@ -3987,6 +4570,16 @@ async function createQuote(request, env, ctx, actor) {
     }
     const inspirationJson = inspiration.length ? JSON.stringify(inspiration) : null;
 
+    // Payment terms: every quote defaults to payment in full. Only the admin
+    // dashboard may lower it to a down payment; website submissions never can.
+    let depositPercent = DEFAULT_QUOTE_DEPOSIT_PERCENT;
+    if (isAdmin && body.deposit_percent !== undefined && body.deposit_percent !== null) {
+      depositPercent = parseDepositPercent(body.deposit_percent);
+      if (depositPercent == null) {
+        return json({ error: 'deposit_percent must be a whole number from 1 to 100' }, 400);
+      }
+    }
+
     const status = isAdmin && quotedPrice != null ? 'replied' : 'new';
 
     const publicToken = generateQuoteToken();
@@ -3996,8 +4589,8 @@ async function createQuote(request, env, ctx, actor) {
         (customer_name, email, phone, language, occasion, serving_size,
          cake_flavor, filling, frosting, toppings, dietary,
          reference_image_url, comments, desired_date, budget, inspiration,
-         quoted_price, status, public_token)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         quoted_price, status, public_token, deposit_percent)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       body.customer_name.trim(),
       body.email.trim().toLowerCase(),
@@ -4018,26 +4611,69 @@ async function createQuote(request, env, ctx, actor) {
       quotedPrice,
       status,
       publicToken,
+      depositPercent,
     ).run();
 
     const quoteId = result.meta.last_row_id;
 
     // Insert items into cake_quote_items
+    const itemsForEmail = [];
     for (let i = 0; i < body.items.length; i++) {
       const item = body.items[i];
+      const itemProductId = isAdmin && item.product_id ? String(item.product_id) : null;
+      const itemPriceCents = isAdmin && item.price_cents !== undefined && item.price_cents !== null
+        ? Math.round(Number(item.price_cents))
+        : null;
       await env.DB.prepare(`
-        INSERT INTO cake_quote_items (quote_id, product_type, sort_order, details, reference_image_url)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO cake_quote_items (quote_id, product_type, sort_order, details, reference_image_url, price_cents, product_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `).bind(
         quoteId,
         item.product_type,
         i,
         JSON.stringify(item.details),
         item.reference_image_url || null,
+        itemPriceCents,
+        itemProductId,
       ).run();
+      itemsForEmail.push({
+        product_type: item.product_type,
+        details: item.details,
+        price_cents: itemPriceCents,
+        product_id: itemProductId,
+      });
     }
 
-    const itemsForEmail = body.items.map(i => ({ product_type: i.product_type, details: i.details }));
+    // Insert accessories into cake_quote_accessories (admin only)
+    const accessoriesForEmail = [];
+    for (let i = 0; i < rawAccessories.length; i++) {
+      const acc = rawAccessories[i];
+      const accRow = {
+        accessory_id: acc.accessory_id ? String(acc.accessory_id) : null,
+        name: String(acc.name).trim(),
+        name_es: acc.name_es != null && String(acc.name_es).trim() ? String(acc.name_es).trim() : null,
+        qty: Math.max(1, Math.round(Number(acc.qty ?? 1))),
+        unit_price_cents: Math.max(0, Math.round(Number(acc.unit_price_cents ?? 0))),
+        reason: acc.reason != null && String(acc.reason).trim() ? String(acc.reason).trim() : null,
+        reason_es: acc.reason_es != null && String(acc.reason_es).trim() ? String(acc.reason_es).trim() : null,
+      };
+      await env.DB.prepare(`
+        INSERT INTO cake_quote_accessories
+          (quote_id, accessory_id, name, name_es, qty, unit_price_cents, reason, reason_es, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        quoteId,
+        accRow.accessory_id,
+        accRow.name,
+        accRow.name_es,
+        accRow.qty,
+        accRow.unit_price_cents,
+        accRow.reason,
+        accRow.reason_es,
+        i,
+      ).run();
+      accessoriesForEmail.push(accRow);
+    }
 
     if (isAdmin) {
       // Admin-created quote: no owner notification, no ack. If priced, send the
@@ -4052,8 +4688,9 @@ async function createQuote(request, env, ctx, actor) {
           occasion: body.occasion || null,
           desired_date: body.desired_date || null,
           public_token: publicToken,
+          deposit_percent: depositPercent,
         };
-        ctx.waitUntil(sendQuoteAutoReply(env, quoteRow, itemsForEmail, true));
+        ctx.waitUntil(sendQuoteAutoReply(env, quoteRow, itemsForEmail, true, accessoriesForEmail));
         ctx.waitUntil(notifyQuoteReplied(env, quoteId, body.customer_name, quotedPrice));
       }
     } else {
@@ -4069,6 +4706,7 @@ async function createQuote(request, env, ctx, actor) {
         customer_name: body.customer_name,
         occasion: body.occasion || null,
         desired_date: body.desired_date || null,
+        public_token: publicToken,
       };
       ctx.waitUntil(sendQuoteAutoReply(env, quoteRow, itemsForEmail, false));
     }
@@ -4111,16 +4749,43 @@ async function getQuoteItems(env, quoteIds) {
     `SELECT * FROM cake_quote_items WHERE quote_id IN (${placeholders}) ORDER BY sort_order ASC`
   ).bind(...quoteIds).all();
   const itemsByQuote = {};
-  for (const row of results) {
+  for (const row of results || []) {
     if (!itemsByQuote[row.quote_id]) itemsByQuote[row.quote_id] = [];
     itemsByQuote[row.quote_id].push({
       id: row.id,
       product_type: row.product_type,
       details: JSON.parse(row.details),
       reference_image_url: row.reference_image_url,
+      price_cents: row.price_cents ?? null,
+      product_id: row.product_id ?? null,
     });
   }
   return itemsByQuote;
+}
+
+async function getQuoteAccessories(env, quoteIds) {
+  if (!quoteIds.length) return {};
+  const placeholders = quoteIds.map(() => '?').join(',');
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM cake_quote_accessories WHERE quote_id IN (${placeholders}) ORDER BY sort_order ASC, id ASC`
+  ).bind(...quoteIds).all();
+  const accByQuote = {};
+  for (const row of results || []) {
+    if (!accByQuote[row.quote_id]) accByQuote[row.quote_id] = [];
+    accByQuote[row.quote_id].push({
+      id: row.id,
+      quote_id: row.quote_id,
+      accessory_id: row.accessory_id ?? null,
+      name: row.name,
+      name_es: row.name_es ?? null,
+      qty: Number(row.qty) || 1,
+      unit_price_cents: Number(row.unit_price_cents) || 0,
+      reason: row.reason ?? null,
+      reason_es: row.reason_es ?? null,
+      sort_order: Number(row.sort_order) || 0,
+    });
+  }
+  return accByQuote;
 }
 
 async function listQuotes(env) {
@@ -4128,9 +4793,14 @@ async function listQuotes(env) {
     `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes ORDER BY created_at DESC`
   ).all();
   const quotes = results.map(rowToQuote);
-  const itemsByQuote = await getQuoteItems(env, quotes.map(q => q.id));
+  const ids = quotes.map(q => q.id);
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, ids),
+    getQuoteAccessories(env, ids),
+  ]);
   for (const q of quotes) {
     q.items = itemsByQuote[q.id] || [];
+    q.accessories = accessoriesByQuote[q.id] || [];
   }
   return json({ quotes }, 200);
 }
@@ -4141,8 +4811,12 @@ async function getQuote(id, env) {
   ).bind(id).first();
   if (!row) return json({ error: 'Not found' }, 404);
   const quote = rowToQuote(row);
-  const itemsByQuote = await getQuoteItems(env, [quote.id]);
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, [quote.id]),
+    getQuoteAccessories(env, [quote.id]),
+  ]);
   quote.items = itemsByQuote[quote.id] || [];
+  quote.accessories = accessoriesByQuote[quote.id] || [];
   return json(quote, 200);
 }
 
@@ -4166,6 +4840,21 @@ async function updateQuote(id, request, env, ctx, actor) {
       if (guard) return guard;
     }
 
+    // Payment terms follow the same fence as the price, plus: once the customer
+    // has paid online, the terms they paid under are frozen.
+    let depositPercent;
+    if (body.deposit_percent !== undefined) {
+      const guard = assertQuoteEditable(existing, 'its payment terms can no longer be changed');
+      if (guard) return guard;
+      if (existing.deposit_paid_at != null) {
+        return json({ error: 'A payment was already received; payment terms can no longer be changed' }, 400);
+      }
+      depositPercent = parseDepositPercent(body.deposit_percent);
+      if (depositPercent == null) {
+        return json({ error: 'deposit_percent must be a whole number from 1 to 100' }, 400);
+      }
+    }
+
     // Validated up front rather than where the value is consumed. Today a
     // request carrying `status` always pushes into `sets`, so the early return
     // below is unreachable for it — but checking here keeps a bad status from
@@ -4176,12 +4865,29 @@ async function updateQuote(id, request, env, ctx, actor) {
       }, 400);
     }
 
+    if (body.customer_name !== undefined && !String(body.customer_name || '').trim()) {
+      return json({ error: 'Customer name cannot be empty' }, 400);
+    }
+    if (body.email !== undefined) {
+      const cleanedEmail = String(body.email || '').trim().toLowerCase();
+      if (!cleanedEmail || !/^\S+@\S+\.\S+$/.test(cleanedEmail)) {
+        return json({ error: 'A valid email address is required' }, 400);
+      }
+    }
+    if (body.language !== undefined && body.language !== 'es' && body.language !== 'en') {
+      return json({ error: "Invalid language. Must be 'es' or 'en'" }, 400);
+    }
+
     const sets = [];
     const binds = [];
 
     if (body.quoted_price !== undefined) {
       sets.push('quoted_price = ?');
       binds.push(body.quoted_price);
+    }
+    if (depositPercent !== undefined) {
+      sets.push('deposit_percent = ?');
+      binds.push(depositPercent);
     }
     if (body.admin_notes !== undefined) {
       sets.push('admin_notes = ?');
@@ -4190,6 +4896,30 @@ async function updateQuote(id, request, env, ctx, actor) {
     if (body.status !== undefined) {
       sets.push('status = ?');
       binds.push(body.status);
+    }
+    if (body.customer_name !== undefined) {
+      sets.push('customer_name = ?');
+      binds.push(String(body.customer_name).trim());
+    }
+    if (body.email !== undefined) {
+      sets.push('email = ?');
+      binds.push(String(body.email).trim().toLowerCase());
+    }
+    if (body.phone !== undefined) {
+      sets.push('phone = ?');
+      binds.push(body.phone && String(body.phone).trim() ? String(body.phone).trim() : null);
+    }
+    if (body.language !== undefined) {
+      sets.push('language = ?');
+      binds.push(body.language);
+    }
+    if (body.desired_date !== undefined) {
+      sets.push('desired_date = ?');
+      binds.push(body.desired_date && String(body.desired_date).trim() ? String(body.desired_date).trim() : null);
+    }
+    if (body.occasion !== undefined) {
+      sets.push('occasion = ?');
+      binds.push(body.occasion && String(body.occasion).trim() ? String(body.occasion).trim() : null);
     }
 
     if (sets.length === 0) return json({ ok: true }, 200);
@@ -4209,13 +4939,19 @@ async function updateQuote(id, request, env, ctx, actor) {
 
 // ─── Quote items (add / edit / remove on existing quotes) ───────────────────
 
-const QUOTE_ITEM_TYPES = ['cake', 'cakepops', 'cupcakes', 'custom'];
+const QUOTE_ITEM_TYPES = ['cake', 'cakepops', 'cupcakes', 'product', 'custom'];
 
 function validateQuoteItem(item) {
   if (!item || typeof item !== 'object') return 'Invalid item';
   if (!QUOTE_ITEM_TYPES.includes(item.product_type)) return 'Invalid product type';
   const d = (item.details && typeof item.details === 'object') ? item.details : {};
-  if (item.product_type === 'custom' && !String(d.name || '').trim()) return 'Custom items require a name in details';
+  if ((item.product_type === 'custom' || item.product_type === 'product') && !String(d.name || '').trim()) {
+    return `${item.product_type === 'product' ? 'Product' : 'Custom'} items require a name in details`;
+  }
+  if (item.price_cents !== undefined && item.price_cents !== null) {
+    const pv = validateOptionalPriceCents(item.price_cents);
+    if (!pv.ok) return pv.error;
+  }
   return null;
 }
 
@@ -4251,13 +4987,22 @@ async function addQuoteItem(id, request, env) {
     const err = validateQuoteItem(body);
     if (err) return json({ error: err }, 400);
     const refUrl = body.reference_image_url === undefined ? null : body.reference_image_url;
+    const priceCents = body.price_cents === undefined || body.price_cents === null ? null : Math.round(Number(body.price_cents));
+    const productId = body.product_id ? String(body.product_id) : null;
     const result = await env.DB.prepare(`
-      INSERT INTO cake_quote_items (quote_id, product_type, sort_order, details, reference_image_url)
-      VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM cake_quote_items WHERE quote_id = ?), ?, ?)
-    `).bind(id, body.product_type, id, JSON.stringify(body.details || {}), refUrl).run();
+      INSERT INTO cake_quote_items (quote_id, product_type, sort_order, details, reference_image_url, price_cents, product_id)
+      VALUES (?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM cake_quote_items WHERE quote_id = ?), ?, ?, ?, ?)
+    `).bind(id, body.product_type, id, JSON.stringify(body.details || {}), refUrl, priceCents, productId).run();
     return json({
       ok: true,
-      item: { id: result.meta.last_row_id, product_type: body.product_type, details: body.details || {}, reference_image_url: refUrl },
+      item: {
+        id: result.meta.last_row_id,
+        product_type: body.product_type,
+        details: body.details || {},
+        reference_image_url: refUrl,
+        price_cents: priceCents,
+        product_id: productId,
+      },
     }, 201);
   } catch (e) {
     return json({ error: String(e) }, 500);
@@ -4285,6 +5030,16 @@ async function updateQuoteItem(id, itemId, request, env) {
       sets.push('reference_image_url = ?');
       binds.push(body.reference_image_url);
     }
+    if (body.price_cents !== undefined) {
+      const pv = validateOptionalPriceCents(body.price_cents);
+      if (!pv.ok) return json({ error: pv.error }, 400);
+      sets.push('price_cents = ?');
+      binds.push(pv.value);
+    }
+    if (body.product_id !== undefined) {
+      sets.push('product_id = ?');
+      binds.push(body.product_id ? String(body.product_id) : null);
+    }
     if (sets.length === 0) return json({ error: 'Nothing to update' }, 400);
     await env.DB.prepare(`UPDATE cake_quote_items SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, itemId).run();
     return json({
@@ -4294,6 +5049,8 @@ async function updateQuoteItem(id, itemId, request, env) {
         product_type: item.product_type,
         details: body.details !== undefined ? body.details : JSON.parse(item.details || '{}'),
         reference_image_url: body.reference_image_url !== undefined ? body.reference_image_url : item.reference_image_url,
+        price_cents: body.price_cents !== undefined ? (body.price_cents == null ? null : Math.round(Number(body.price_cents))) : (item.price_cents ?? null),
+        product_id: body.product_id !== undefined ? (body.product_id ? String(body.product_id) : null) : (item.product_id ?? null),
       },
     }, 200);
   } catch (e) {
@@ -4316,6 +5073,212 @@ async function deleteQuoteItemHandler(id, itemId, env) {
   }
 }
 
+// ─── Quote accessories catalog + per-quote accessory lines ──────────────────
+
+async function listQuoteAccessories(url, env) {
+  const activeOnly = url.searchParams.get('active_only') === '1';
+  const sql = activeOnly
+    ? 'SELECT * FROM quote_accessories WHERE active = 1 ORDER BY display_order ASC, name ASC'
+    : 'SELECT * FROM quote_accessories ORDER BY display_order ASC, name ASC';
+  const { results } = await env.DB.prepare(sql).all();
+  return json({ accessories: results || [] }, 200);
+}
+
+async function createQuoteAccessory(request, env) {
+  try {
+    const body = await request.json();
+    const name = String((body && body.name) || '').trim();
+    if (!name) return json({ error: 'Accessory name is required' }, 400);
+    const priceCents = Number(body.price_cents ?? 0);
+    if (!Number.isFinite(priceCents) || priceCents < 0 || !Number.isInteger(priceCents)) {
+      return json({ error: 'price_cents must be a non-negative integer' }, 400);
+    }
+    const id = `acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const nameEs = body.name_es != null && String(body.name_es).trim() ? String(body.name_es).trim() : null;
+    const reason = body.reason != null && String(body.reason).trim() ? String(body.reason).trim() : null;
+    const reasonEs = body.reason_es != null && String(body.reason_es).trim() ? String(body.reason_es).trim() : null;
+    const category = String(body.category || 'Decoration').trim() || 'Decoration';
+    const active = body.active === false || body.active === 0 ? 0 : 1;
+    const displayOrder = Number.isFinite(Number(body.display_order)) ? Math.round(Number(body.display_order)) : 0;
+
+    await env.DB.prepare(`
+      INSERT INTO quote_accessories
+        (id, name, name_es, price_cents, reason, reason_es, category, active, display_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(id, name, nameEs, priceCents, reason, reasonEs, category, active, displayOrder).run();
+
+    const accessory = await env.DB.prepare('SELECT * FROM quote_accessories WHERE id = ?').bind(id).first();
+    return json({ ok: true, accessory: accessory || { id, name, name_es: nameEs, price_cents: priceCents, reason, reason_es: reasonEs, category, active, display_order: displayOrder } }, 201);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
+async function updateQuoteAccessory(id, request, env) {
+  try {
+    const existing = await env.DB.prepare('SELECT * FROM quote_accessories WHERE id = ?').bind(id).first();
+    if (!existing) return json({ error: 'Not found' }, 404);
+    const body = await request.json();
+    const sets = [];
+    const binds = [];
+
+    if (body.name !== undefined) {
+      const name = String(body.name || '').trim();
+      if (!name) return json({ error: 'Accessory name is required' }, 400);
+      sets.push('name = ?');
+      binds.push(name);
+    }
+    if (body.name_es !== undefined) {
+      sets.push('name_es = ?');
+      binds.push(body.name_es != null && String(body.name_es).trim() ? String(body.name_es).trim() : null);
+    }
+    if (body.price_cents !== undefined) {
+      const p = Number(body.price_cents);
+      if (!Number.isFinite(p) || p < 0 || !Number.isInteger(p)) {
+        return json({ error: 'price_cents must be a non-negative integer' }, 400);
+      }
+      sets.push('price_cents = ?');
+      binds.push(p);
+    }
+    if (body.reason !== undefined) {
+      sets.push('reason = ?');
+      binds.push(body.reason != null && String(body.reason).trim() ? String(body.reason).trim() : null);
+    }
+    if (body.reason_es !== undefined) {
+      sets.push('reason_es = ?');
+      binds.push(body.reason_es != null && String(body.reason_es).trim() ? String(body.reason_es).trim() : null);
+    }
+    if (body.category !== undefined) {
+      sets.push('category = ?');
+      binds.push(String(body.category || 'Decoration').trim() || 'Decoration');
+    }
+    if (body.active !== undefined) {
+      sets.push('active = ?');
+      binds.push(body.active ? 1 : 0);
+    }
+    if (body.display_order !== undefined) {
+      sets.push('display_order = ?');
+      binds.push(Math.round(Number(body.display_order) || 0));
+    }
+
+    if (sets.length === 0) return json({ error: 'Nothing to update' }, 400);
+    sets.push("updated_at = datetime('now')");
+    binds.push(id);
+
+    await env.DB.prepare(`UPDATE quote_accessories SET ${sets.join(', ')} WHERE id = ?`).bind(...binds).run();
+    const updated = await env.DB.prepare('SELECT * FROM quote_accessories WHERE id = ?').bind(id).first();
+    return json({ ok: true, accessory: updated || existing }, 200);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
+async function deleteQuoteAccessory(id, env) {
+  const r = await env.DB.prepare('DELETE FROM quote_accessories WHERE id = ?').bind(id).run();
+  if (!r.meta.changes) return json({ error: 'Not found' }, 404);
+  return json({ ok: true }, 200);
+}
+
+async function addQuoteLineAccessory(quoteId, request, env) {
+  try {
+    const quote = await loadQuoteOr404(quoteId, env);
+    if (!quote) return json({ error: 'Not found' }, 404);
+    const guard = assertQuoteEditable(quote, 'accessories cannot be changed');
+    if (guard) return guard;
+    const body = await request.json();
+    const err = validateAccessoryPayload(body);
+    if (err) return json({ error: err }, 400);
+
+    const acc = {
+      accessory_id: body.accessory_id ? String(body.accessory_id) : null,
+      name: String(body.name).trim(),
+      name_es: body.name_es != null && String(body.name_es).trim() ? String(body.name_es).trim() : null,
+      qty: Math.max(1, Math.round(Number(body.qty ?? 1))),
+      unit_price_cents: Math.max(0, Math.round(Number(body.unit_price_cents ?? 0))),
+      reason: body.reason != null && String(body.reason).trim() ? String(body.reason).trim() : null,
+      reason_es: body.reason_es != null && String(body.reason_es).trim() ? String(body.reason_es).trim() : null,
+    };
+
+    const result = await env.DB.prepare(`
+      INSERT INTO cake_quote_accessories
+        (quote_id, accessory_id, name, name_es, qty, unit_price_cents, reason, reason_es, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM cake_quote_accessories WHERE quote_id = ?))
+    `).bind(
+      quoteId, acc.accessory_id, acc.name, acc.name_es,
+      acc.qty, acc.unit_price_cents, acc.reason, acc.reason_es, quoteId,
+    ).run();
+
+    return json({
+      ok: true,
+      accessory: { id: result.meta.last_row_id, quote_id: quoteId, ...acc },
+    }, 201);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
+async function updateQuoteLineAccessory(quoteId, accId, request, env) {
+  try {
+    const quote = await loadQuoteOr404(quoteId, env);
+    if (!quote) return json({ error: 'Not found' }, 404);
+    const guard = assertQuoteEditable(quote, 'accessories cannot be changed');
+    if (guard) return guard;
+    const existing = await env.DB.prepare(
+      'SELECT * FROM cake_quote_accessories WHERE id = ? AND quote_id = ?'
+    ).bind(accId, quoteId).first();
+    if (!existing) return json({ error: 'Not found' }, 404);
+
+    const body = await request.json();
+    const err = validateAccessoryPayload(body, { partial: true });
+    if (err) return json({ error: err }, 400);
+
+    const sets = [];
+    const binds = [];
+    if (body.name !== undefined) { sets.push('name = ?'); binds.push(String(body.name).trim()); }
+    if (body.name_es !== undefined) { sets.push('name_es = ?'); binds.push(body.name_es != null && String(body.name_es).trim() ? String(body.name_es).trim() : null); }
+    if (body.qty !== undefined) { sets.push('qty = ?'); binds.push(Math.max(1, Math.round(Number(body.qty)))); }
+    if (body.unit_price_cents !== undefined) { sets.push('unit_price_cents = ?'); binds.push(Math.max(0, Math.round(Number(body.unit_price_cents)))); }
+    if (body.reason !== undefined) { sets.push('reason = ?'); binds.push(body.reason != null && String(body.reason).trim() ? String(body.reason).trim() : null); }
+    if (body.reason_es !== undefined) { sets.push('reason_es = ?'); binds.push(body.reason_es != null && String(body.reason_es).trim() ? String(body.reason_es).trim() : null); }
+
+    if (sets.length === 0) return json({ error: 'Nothing to update' }, 400);
+    await env.DB.prepare(`UPDATE cake_quote_accessories SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, accId).run();
+    return json({
+      ok: true,
+      accessory: {
+        id: accId,
+        quote_id: quoteId,
+        accessory_id: existing.accessory_id ?? null,
+        name: body.name !== undefined ? String(body.name).trim() : existing.name,
+        name_es: body.name_es !== undefined ? (body.name_es != null && String(body.name_es).trim() ? String(body.name_es).trim() : null) : existing.name_es,
+        qty: body.qty !== undefined ? Math.max(1, Math.round(Number(body.qty))) : existing.qty,
+        unit_price_cents: body.unit_price_cents !== undefined ? Math.max(0, Math.round(Number(body.unit_price_cents))) : existing.unit_price_cents,
+        reason: body.reason !== undefined ? (body.reason != null && String(body.reason).trim() ? String(body.reason).trim() : null) : existing.reason,
+        reason_es: body.reason_es !== undefined ? (body.reason_es != null && String(body.reason_es).trim() ? String(body.reason_es).trim() : null) : existing.reason_es,
+      },
+    }, 200);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
+async function deleteQuoteLineAccessory(quoteId, accId, env) {
+  try {
+    const quote = await loadQuoteOr404(quoteId, env);
+    if (!quote) return json({ error: 'Not found' }, 404);
+    const guard = assertQuoteEditable(quote, 'accessories cannot be changed');
+    if (guard) return guard;
+    const existing = await env.DB.prepare(
+      'SELECT id FROM cake_quote_accessories WHERE id = ? AND quote_id = ?'
+    ).bind(accId, quoteId).first();
+    if (!existing) return json({ error: 'Not found' }, 404);
+    await env.DB.prepare('DELETE FROM cake_quote_accessories WHERE id = ?').bind(accId).run();
+    return json({ ok: true }, 200);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
 // ─── Quote email (deliberate send / re-send) ─────────────────────────────────
 
 async function emailQuote(id, env, ctx) {
@@ -4329,8 +5292,11 @@ async function emailQuote(id, env, ctx) {
   if (quote.quoted_price == null) {
     return json({ error: 'Save a quoted price before emailing' }, 400);
   }
-  const itemsByQuote = await getQuoteItems(env, [id]);
-  ctx.waitUntil(sendQuoteAutoReply(env, quote, itemsByQuote[id] || [], true));
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, [id]),
+    getQuoteAccessories(env, [id]),
+  ]);
+  ctx.waitUntil(sendQuoteAutoReply(env, quote, itemsByQuote[id] || [], true, accessoriesByQuote[id] || []));
   let status = quote.status;
   if (quote.status === 'new') {
     await env.DB.prepare(
@@ -4958,12 +5924,18 @@ async function sendInvoicePaidConfirmation(env, invoice, orderId, paidCents) {
   <h2 style="margin:0 0 8px;font-size:20px;">${isEn ? 'Payment received' : 'Pago recibido'}</h2>
   <p style="margin:0 0 12px;">${isEn ? `Thank you! We received your payment for ${escapeHtml(number)}.` : `¡Gracias! Recibimos tu pago de ${escapeHtml(number)}.`}</p>
   <table style="width:100%;border-collapse:collapse;margin:12px 0;background:#faf7f2;border-radius:8px;">${rows}</table>
+  <p style="font-size:13px;color:#4a423d;margin:12px 0 0;">
+    ${isEn ? 'Questions? Call or text us anytime:' : '¿Preguntas? Llámanos o envíanos texto en cualquier momento:'}
+    <a href="tel:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${isEn ? `Call ${BAKERY_PHONE_DISPLAY}` : `Llamar ${BAKERY_PHONE_DISPLAY}`}</a>
+    <span style="color:#8a8078;"> · </span>
+    <a href="sms:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${isEn ? 'Text Us' : 'Enviar texto'}</a>
+  </p>
   <p style="color:#706561;font-size:11px;margin:16px 0 0;">${isEn
     ? 'Baked in a home kitchen not inspected by the health department (Michigan Cottage Law). May contain or come into contact with common allergens.'
     : 'Horneado en una cocina doméstica no inspeccionada por el departamento de salud (Ley Cottage de Michigan). Puede contener alérgenos o haber tenido contacto con ellos.'}</p>
   <hr style="border: none; border-top: 1px solid #e8dbc4; margin: 24px 0;">
   <p style="color: #706561; font-size: 12px; text-align: center; margin: 0;">
-    Muy Rico Bakery · Holland, MI<br>${isEn ? 'Family · Tradition · Flavor' : 'Familia · Tradición · Sabor'}
+    Muy Rico Bakery · Holland, MI · <a href="tel:${BAKERY_PHONE_E164}" style="color:#706561;text-decoration:underline;">${BAKERY_PHONE_DISPLAY}</a><br>${isEn ? 'Family · Tradition · Flavor' : 'Familia · Tradición · Sabor'}
   </p>
 </div>`;
 
@@ -5001,17 +5973,37 @@ async function getQuoteDepositPayable(id, request, env) {
   if (quote.quoted_price == null) {
     return json({ error: 'Quote not yet priced' }, 409);
   }
-  const itemsByQuote = await getQuoteItems(env, [id]);
-  const items = (itemsByQuote[id] || []).map(i => ({
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, [id]),
+    getQuoteAccessories(env, [id]),
+  ]);
+  const rawItems = itemsByQuote[id] || [];
+  const rawAccessories = accessoriesByQuote[id] || [];
+  const breakdown = computeQuoteBreakdown(quote, rawItems, rawAccessories);
+  const items = rawItems.map(i => ({
     name: quoteItemDisplayName(i),
     qty: quoteItemQty(i),
+    price_cents: i.price_cents ?? null,
   }));
-  const depositCents = depositCentsFor(quote.quoted_price);
+  const accessories = rawAccessories.map(a => ({
+    name: a.name,
+    name_es: a.name_es ?? null,
+    qty: a.qty,
+    unit_price_cents: a.unit_price_cents,
+    line_total_cents: a.qty * a.unit_price_cents,
+    reason: a.reason ?? null,
+    reason_es: a.reason_es ?? null,
+  }));
+  const depositPercent = quoteDepositPercent(quote);
+  const depositCents = depositCentsFor(quote.quoted_price, depositPercent);
   return json({
     ok: true,
     id: quote.id,
     customer_name: quote.customer_name,
     total_cents: quote.quoted_price,
+    deposit_percent: depositPercent,
+    // true → the customer must pay the whole total (no deposit option shown)
+    full_payment_required: depositCents >= quote.quoted_price,
     deposit_cents: depositCents,
     balance_cents: quote.quoted_price - depositCents,
     language: quote.language || 'es',
@@ -5019,6 +6011,10 @@ async function getQuoteDepositPayable(id, request, env) {
     deposit_paid: quote.deposit_paid_at != null,
     deposit_paid_at: quote.deposit_paid_at,
     items,
+    accessories,
+    items_subtotal_cents: breakdown.itemsSubtotalCents,
+    accessories_subtotal_cents: breakdown.accessoriesSubtotalCents,
+    adjustment_cents: breakdown.adjustmentCents,
   }, 200);
 }
 
@@ -5061,7 +6057,8 @@ async function quoteDepositPaid(id, request, env, ctx) {
       // Crash-heal: deposit recorded but the conversion never ran → complete it now
       if (quote.converted_order_id == null
           && quote.status !== 'converted' && quote.status !== 'archived'
-          && quote.quoted_price != null && isDepositSufficient(amountCents, quote.quoted_price)) {
+          && quote.quoted_price != null
+          && isDepositSufficient(amountCents, quote.quoted_price, quoteDepositPercent(quote))) {
         const healed = await convertQuoteToOrder(env, id, quote, {
           depositCents: amountCents, method, subMethod, actor: 'online-deposit',
         });
@@ -5087,15 +6084,16 @@ async function quoteDepositPaid(id, request, env, ctx) {
   }
 
   if (quote.quoted_price == null) return json({ error: 'Quote not priced' }, 422);
-  if (!isDepositSufficient(amountCents, quote.quoted_price)) {
-    // Provider-signed but below the 50% minimum (e.g. price raised after the checkout
+  const requiredPercent = quoteDepositPercent(quote);
+  if (!isDepositSufficient(amountCents, quote.quoted_price, requiredPercent)) {
+    // Provider-signed but below the required minimum (e.g. price or terms raised after the checkout
     // session was created). The money moved: record it + alert instead of returning 400
     // (a 400 would retry forever and still never surface the payment anywhere).
     await env.DB.prepare(`
       UPDATE cake_quotes SET deposit_paid_cents = ?, deposit_paid_at = datetime('now'),
         deposit_method = ?, deposit_ref = ?, updated_at = datetime('now') WHERE id = ?
     `).bind(amountCents, method, ref, id).run();
-    ctx.waitUntil(notifyDuplicateDeposit(env, id, ref, `below 50% minimum ($${(amountCents / 100).toFixed(2)} paid) — reconcile or refund`));
+    ctx.waitUntil(notifyDuplicateDeposit(env, id, ref, `below ${requiredPercent}% minimum ($${(amountCents / 100).toFixed(2)} paid) — reconcile or refund`));
     return json({ ok: true, duplicate: true, reason: 'insufficient_amount' }, 200);
   }
 
@@ -5139,104 +6137,19 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-// ─── Quote document (shared by itemized email + printable HTML) ─────────────
-
-function buildQuoteDocumentHtml(quote, items, lang) {
-  const isEn = lang === 'en';
-  const title = isEn ? 'Quote' : 'Cotización';
-  const qid = escapeHtml(quote.id);
-  const customerName = escapeHtml(quote.customer_name || '');
-
-  const greeting = isEn ? `Hi ${customerName},` : `Hola ${customerName}:`;
-
-  const metaLines = [];
-  if (quote.occasion) metaLines.push(`${isEn ? 'Occasion' : 'Ocasión'}: ${escapeHtml(quote.occasion)}`);
-  if (quote.desired_date) metaLines.push(`${isEn ? 'Requested date' : 'Fecha solicitada'}: ${escapeHtml(quote.desired_date)}`);
-
-  const rows = (items || []).map(item => {
-    const nm = escapeHtml(quoteItemDisplayName(item));
-    const qty = quoteItemQty(item);
-    const detail = escapeHtml(quoteItemDetailsSummary(item.details, ['name']));
-    return `<tr>
-        <td style="padding:10px 8px; border-bottom:1px solid #f0e9dc;">
-          <strong>${nm}</strong>${detail ? `<br><span style="color:#706561;font-size:13px;">${detail}</span>` : ''}
-        </td>
-        <td style="padding:10px 8px; border-bottom:1px solid #f0e9dc; text-align:center; white-space:nowrap;">×${qty}</td>
-      </tr>`;
-  }).join('\n');
-
-  let priceBlock;
-  let payButton = '';
-  if (quote.quoted_price == null) {
-    priceBlock = `<p style="color:#8a6d3b;font-size:14px;margin:16px 0 0;">${isEn
-      ? 'Price pending — we will confirm your quote shortly.'
-      : 'Precio por confirmar — te enviaremos tu cotización en breve.'}</p>`;
-  } else {
-    const totalCents = Number(quote.quoted_price);
-    const depositCents = depositCentsFor(totalCents);
-    const balanceCents = totalCents - depositCents;
-    priceBlock = `
-      <table style="width:100%;border-collapse:collapse;margin-top:16px;background:#faf7f2;border-radius:8px;">
-        <tr>
-          <td style="padding:12px 14px;color:#2c2523;font-size:15px;"><strong>${isEn ? 'Total' : 'Total'}</strong></td>
-          <td style="padding:12px 14px;text-align:right;color:#2c2523;font-size:15px;"><strong>$${(totalCents / 100).toFixed(2)}</strong></td>
-        </tr>
-        <tr>
-          <td style="padding:8px 14px;color:#4a423d;font-size:13px;">${isEn ? 'Deposit (50%) to secure your date' : 'Depósito (50%) para apartar tu fecha'}</td>
-          <td style="padding:8px 14px;text-align:right;color:#4a423d;font-size:13px;">$${(depositCents / 100).toFixed(2)}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px 14px 12px;color:#4a423d;font-size:13px;">${isEn ? 'Balance at pickup' : 'Restante al recoger'}</td>
-          <td style="padding:8px 14px 12px;text-align:right;color:#4a423d;font-size:13px;">$${(balanceCents / 100).toFixed(2)}</td>
-        </tr>
-      </table>`;
-    if (quote.public_token) {
-      payButton = `
-  <a href="${buildPayUrl(quote.id, quote.public_token)}" style="display:block;background:#2d7a46;color:#fff;text-align:center;padding:14px;border-radius:8px;font-size:16px;font-weight:600;text-decoration:none;margin:16px 0 4px;">${isEn ? `Pay 50% Deposit — $${(depositCents / 100).toFixed(2)}` : `Pagar depósito (50%) — $${(depositCents / 100).toFixed(2)}`}</a>`;
-    }
-  }
-
-  const proceedLine = isEn
-    ? 'Pay your deposit online above to secure your date — or reply to this email / call us and we will set it up for you.'
-    : 'Paga tu depósito en línea arriba para apartar tu fecha — o responde a este correo / llámanos y con gusto te ayudamos.';
-  const disclaimer = isEn
-    ? 'Baked in a home kitchen not inspected by the health department (Michigan Cottage Law). May contain or come into contact with common allergens.'
-    : 'Horneado en una cocina doméstica no inspeccionada por el departamento de salud (Ley Cottage de Michigan). Puede contener alérgenos o haber tenido contacto con ellos.';
-
-  return `<div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #2c2523; line-height: 1.6;">
-  <div style="text-align: center; margin-bottom: 24px;">
-    <img src="https://muy-rico.com/muy_rico_logo_email.png" alt="Muy Rico Bakery" style="max-width: 160px;">
-  </div>
-  <h2 style="margin:0 0 8px;font-size:20px;">${title} #${qid}</h2>
-  <p style="margin:0 0 4px;">${greeting}</p>
-  ${metaLines.length ? `<p style="margin:0 0 12px;color:#4a423d;font-size:13px;">${metaLines.map(escapeHtml).join(' · ')}</p>` : ''}
-  <table style="width:100%;border-collapse:collapse;margin-top:8px;">
-    <thead>
-      <tr>
-        <th style="text-align:left;padding:8px;border-bottom:2px solid #e3dcd2;font-size:12px;color:#8a8078;text-transform:uppercase;letter-spacing:0.04em;">${isEn ? 'Item' : 'Artículo'}</th>
-        <th style="text-align:center;padding:8px;border-bottom:2px solid #e3dcd2;font-size:12px;color:#8a8078;text-transform:uppercase;letter-spacing:0.04em;">${isEn ? 'Qty' : 'Cant.'}</th>
-      </tr>
-    </thead>
-    <tbody>${rows || ''}</tbody>
-  </table>
-  ${priceBlock}
-  ${payButton}
-  <p style="font-size:14px;margin:20px 0 0;">${proceedLine}</p>
-  <p style="color:#706561;font-size:11px;margin:16px 0 0;">${disclaimer}</p>
-  <hr style="border: none; border-top: 1px solid #e8dbc4; margin: 24px 0;">
-  <p style="color: #706561; font-size: 12px; text-align: center; margin: 0;">
-    Muy Rico Bakery · Holland, MI<br>
-    ${isEn ? 'Family · Tradition · Flavor' : 'Familia · Tradición · Sabor'}
-  </p>
-</div>`;
-}
+// ─── Quote document helper moved to ./quote-doc-lib.js ─────────────────────
 
 // Shared quote → order conversion. `quote` is a cake_quotes row (QUOTE_FIELDS).
 // `subMethod` is an optional JSON string describing the instrument (e.g. card brand/last4).
 async function convertQuoteToOrder(env, id, quote, { depositCents, method, subMethod = null, actor }) {
   const paymentStatus = deriveConversionStatus(depositCents, quote.quoted_price);
 
-  const quoteItems = (await getQuoteItems(env, [id]))[id] || [];
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, [id]),
+    getQuoteAccessories(env, [id]),
+  ]);
+  const quoteItems = itemsByQuote[id] || [];
+  const quoteAccessories = accessoriesByQuote[id] || [];
   const hasItems = quoteItems.length > 0;
   const hasCake = quoteItems.some(i => i.product_type === 'cake');
 
@@ -5272,7 +6185,17 @@ async function convertQuoteToOrder(env, id, quote, { depositCents, method, subMe
     orderNotesParts.push('Items:');
     for (const item of quoteItems) {
       const detail = quoteItemDetailsSummary(item.details, ['name']);
-      orderNotesParts.push(`- ${quoteItemDisplayName(item)} ×${quoteItemQty(item)}${detail ? ` — ${detail}` : ''}`);
+      const priceNote = item.price_cents != null ? ` ($${(Number(item.price_cents) / 100).toFixed(2)})` : '';
+      orderNotesParts.push(`- ${quoteItemDisplayName(item)} ×${quoteItemQty(item)}${priceNote}${detail ? ` — ${detail}` : ''}`);
+    }
+  }
+  if (quoteAccessories.length > 0) {
+    orderNotesParts.push('Accessories:');
+    for (const acc of quoteAccessories) {
+      const qty = Math.max(1, Number(acc.qty) || 1);
+      const lineTotal = (qty * (Number(acc.unit_price_cents) || 0)) / 100;
+      const reasonPart = acc.reason ? ` — ${acc.reason}` : '';
+      orderNotesParts.push(`- ${acc.name}${qty > 1 ? ` ×${qty}` : ''} (+$${lineTotal.toFixed(2)})${reasonPart}`);
     }
   }
   const orderNotes = orderNotesParts.join('\n');
@@ -5415,10 +6338,13 @@ async function convertQuote(id, request, env, ctx, actor) {
     }
 
     const depositCents = Number(body.deposit_amount_cents) || 0;
-    const minDeposit = depositCentsFor(quote.quoted_price);
+    const requiredPercent = quoteDepositPercent(quote);
+    const minDeposit = depositCentsFor(quote.quoted_price, requiredPercent);
     if (depositCents < minDeposit) {
       return json({
-        error: `Deposit must be at least 50% of quoted price ($${(minDeposit / 100).toFixed(2)})`,
+        error: requiredPercent >= 100
+          ? `This quote requires payment in full ($${(minDeposit / 100).toFixed(2)})`
+          : `Deposit must be at least ${requiredPercent}% of quoted price ($${(minDeposit / 100).toFixed(2)})`,
       }, 400);
     }
 
@@ -5523,13 +6449,14 @@ async function notifyQuoteConverted(env, id, customerName, orderId, depositCents
   const deposit = '$' + (depositCents / 100).toFixed(2);
   const total = '$' + (quotedCents / 100).toFixed(2);
   const methodLabel = method.charAt(0).toUpperCase() + method.slice(1);
-  const msg = `🔄 Quote #${id} converted → Order #${orderId} (${customerName})\n💰 Deposit: ${deposit} via ${methodLabel} of ${total}`;
+  const paidLabel = Number(depositCents) >= Number(quotedCents) ? 'Paid in full' : 'Deposit';
+  const msg = `🔄 Quote #${id} converted → Order #${orderId} (${customerName})\n💰 ${paidLabel}: ${deposit} via ${methodLabel} of ${total}`;
   if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
     notifyTelegram(env, msg);
   }
 }
 
-async function sendQuoteAutoReply(env, quote, items, includePrice) {
+async function sendQuoteAutoReply(env, quote, items, includePrice, accessories = []) {
   const email = quote.email;
   const lang = quote.language || 'es';
   if (!email || !env.RESEND_API_KEY) return;
@@ -5538,20 +6465,34 @@ async function sendQuoteAutoReply(env, quote, items, includePrice) {
   let bodyHtml;
   if (includePrice) {
     subject = lang === 'es' ? `Cotización #${quote.id} — Muy Rico Bakery` : `Quote #${quote.id} — Muy Rico Bakery`;
-    bodyHtml = buildQuoteDocumentHtml(quote, items || [], lang);
+    bodyHtml = buildQuoteDocumentHtml(quote, items || [], lang, accessories || []);
   } else {
+    const replyUrl = quote.public_token ? buildQuoteReplyUrl(quote.id, quote.public_token) : '';
+    const replyBlock = replyUrl
+      ? `<p style="margin:14px 0 0;"><a href="${escapeHtml(replyUrl)}" style="color:#1E4636;font-weight:600;text-decoration:underline;">${lang === 'es' ? 'Agregar más detalles o subir fotos de inspiración →' : 'Share more details or upload inspiration photos →'}</a></p>`
+      : '';
+    const phoneBlock = `<p style="margin:12px 0 0;font-size:13px;color:#4a423d;">
+      ${lang === 'es'
+        ? `¿Tienes preguntas sobre tu cotización? Llámanos o envíanos texto en cualquier momento:`
+        : `Questions about your quote? Call or text us anytime:`}<br>
+      <a href="tel:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${lang === 'es' ? `Llamar ${BAKERY_PHONE_DISPLAY}` : `Call ${BAKERY_PHONE_DISPLAY}`}</a>
+      <span style="color:#8a8078;"> · </span>
+      <a href="sms:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${lang === 'es' ? 'Enviar texto' : 'Text Us'}</a>
+    </p>`;
     const ackText = lang === 'es'
-      ? `¡Gracias por tu solicitud! Hemos recibido tu cotización personalizada de pastel #${quote.id}. Revisaremos los detalles y te enviaremos una cotización en 1-2 días hábiles. Si tienes preguntas, responde a este correo.`
-      : `Thank you for your request! We've received your custom cake quote request #${quote.id}. We'll review the details and send you a quote within 1-2 business days. If you have questions, reply to this email.`;
+      ? `¡Gracias por tu solicitud! Hemos recibido tu cotización personalizada de pastel #${quote.id}. Revisaremos los detalles y te enviaremos una cotización en 1-2 días hábiles. Si tienes preguntas, responde a este correo o llámanos/envíanos texto al ${BAKERY_PHONE_DISPLAY}.`
+      : `Thank you for your request! We've received your custom cake quote request #${quote.id}. We'll review the details and send you a quote within 1-2 business days. If you have questions, reply to this email or call/text us anytime at ${BAKERY_PHONE_DISPLAY}.`;
     subject = lang === 'es' ? `Solicitud #${quote.id} recibida — Muy Rico Bakery` : `Request #${quote.id} received — Muy Rico Bakery`;
     bodyHtml = `<div style="font-family: sans-serif; max-width: 520px; padding: 24px; color: #2c2523; line-height: 1.6;">
   <div style="text-align: center; margin-bottom: 24px;">
     <img src="https://muy-rico.com/muy_rico_logo_email.png" alt="Muy Rico Bakery" style="max-width: 160px;">
   </div>
   <div>${ackText}</div>
+  ${replyBlock}
+  ${phoneBlock}
   <hr style="border: none; border-top: 1px solid #e8dbc4; margin: 24px 0;">
   <p style="color: #706561; font-size: 12px; text-align: center; margin: 0;">
-    Muy Rico Bakery · Holland, MI<br>
+    Muy Rico Bakery · Holland, MI · <a href="tel:${BAKERY_PHONE_E164}" style="color:#706561;text-decoration:underline;">${BAKERY_PHONE_DISPLAY}</a><br>
     ${lang === 'es' ? 'Familia · Tradición · Sabor' : 'Family · Tradition · Flavor'}
   </p>
 </div>`;
@@ -5566,6 +6507,7 @@ async function sendQuoteAutoReply(env, quote, items, includePrice) {
       },
       body: JSON.stringify({
         from: env.EMAIL_FROM || "orders@muy-rico.com",
+        reply_to: buildQuoteReplyAddress('orders', quote.id),
         to: email,
         subject,
         html: bodyHtml,
@@ -5587,9 +6529,13 @@ async function sendDepositConfirmationEmail(env, quote, orderId, depositCents) {
   const balanceCents = quote.quoted_price != null ? Math.max(quote.quoted_price - depositCents, 0) : null;
   const paidInFull = balanceCents === 0;
 
-  const subject = isEn
-    ? `Deposit received! Order #${orderId} confirmed — Muy Rico Bakery`
-    : `¡Depósito recibido! Pedido #${orderId} confirmado — Muy Rico Bakery`;
+  const subject = paidInFull
+    ? (isEn
+      ? `Payment received! Order #${orderId} confirmed — Muy Rico Bakery`
+      : `¡Pago recibido! Pedido #${orderId} confirmado — Muy Rico Bakery`)
+    : (isEn
+      ? `Deposit received! Order #${orderId} confirmed — Muy Rico Bakery`
+      : `¡Depósito recibido! Pedido #${orderId} confirmado — Muy Rico Bakery`);
 
   const rows = [
     [isEn ? (paidInFull ? 'Amount paid' : 'Deposit paid') : (paidInFull ? 'Monto pagado' : 'Depósito pagado'), `<strong>${deposit}</strong>`],
@@ -5607,16 +6553,26 @@ async function sendDepositConfirmationEmail(env, quote, orderId, depositCents) {
   </div>
   <h2 style="margin:0 0 8px;font-size:20px;">${isEn ? `Order #${orderId} confirmed` : `Pedido #${orderId} confirmado`}</h2>
   <p style="margin:0 0 4px;">${isEn ? `Hi ${name},` : `Hola ${name}:`}</p>
-  <p style="margin:0 0 12px;">${isEn
-    ? 'Your deposit was received and your date is secured. We will reach out to confirm the final details.'
-    : 'Recibimos tu depósito y tu fecha quedó apartada. Te contactaremos para confirmar los detalles finales.'}</p>
+  <p style="margin:0 0 12px;">${paidInFull
+    ? (isEn
+      ? 'Your payment was received and your date is secured. We will reach out to confirm the final details.'
+      : 'Recibimos tu pago y tu fecha quedó apartada. Te contactaremos para confirmar los detalles finales.')
+    : (isEn
+      ? 'Your deposit was received and your date is secured. We will reach out to confirm the final details.'
+      : 'Recibimos tu depósito y tu fecha quedó apartada. Te contactaremos para confirmar los detalles finales.')}</p>
   <table style="width:100%;border-collapse:collapse;margin:12px 0;background:#faf7f2;border-radius:8px;">${rows}</table>
+  <p style="font-size:13px;color:#4a423d;margin:12px 0 0;">
+    ${isEn ? 'Questions? Call or text us anytime:' : '¿Preguntas? Llámanos o envíanos texto en cualquier momento:'}
+    <a href="tel:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${isEn ? `Call ${BAKERY_PHONE_DISPLAY}` : `Llamar ${BAKERY_PHONE_DISPLAY}`}</a>
+    <span style="color:#8a8078;"> · </span>
+    <a href="sms:${BAKERY_PHONE_E164}" style="color:#1E4636;font-weight:700;text-decoration:underline;">${isEn ? 'Text Us' : 'Enviar texto'}</a>
+  </p>
   <p style="color:#706561;font-size:11px;margin:16px 0 0;">${isEn
     ? 'Baked in a home kitchen not inspected by the health department (Michigan Cottage Law). May contain or come into contact with common allergens.'
     : 'Horneado en una cocina doméstica no inspeccionada por el departamento de salud (Ley Cottage de Michigan). Puede contener alérgenos o haber tenido contacto con ellos.'}</p>
   <hr style="border: none; border-top: 1px solid #e8dbc4; margin: 24px 0;">
   <p style="color: #706561; font-size: 12px; text-align: center; margin: 0;">
-    Muy Rico Bakery · Holland, MI<br>${isEn ? 'Family · Tradition · Flavor' : 'Familia · Tradición · Sabor'}
+    Muy Rico Bakery · Holland, MI · <a href="tel:${BAKERY_PHONE_E164}" style="color:#706561;text-decoration:underline;">${BAKERY_PHONE_DISPLAY}</a><br>${isEn ? 'Family · Tradition · Flavor' : 'Familia · Tradición · Sabor'}
   </p>
 </div>`;
 
@@ -5644,8 +6600,12 @@ async function sendDepositConfirmationEmail(env, quote, orderId, depositCents) {
 async function getQuoteDocumentHtml(id, env, url) {
   const row = await env.DB.prepare('SELECT * FROM cake_quotes WHERE id = ?').bind(id).first();
   if (!row) return json({ error: 'Not found' }, 404);
-  const itemsByQuote = await getQuoteItems(env, [row.id]);
+  const [itemsByQuote, accessoriesByQuote] = await Promise.all([
+    getQuoteItems(env, [row.id]),
+    getQuoteAccessories(env, [row.id]),
+  ]);
   const items = itemsByQuote[row.id] || [];
+  const accessories = accessoriesByQuote[row.id] || [];
 
   // Stored language first, then ?lang= override
   let lang = row.language === 'en' ? 'en' : 'es';
@@ -5653,7 +6613,7 @@ async function getQuoteDocumentHtml(id, env, url) {
   if (langParam === 'en') lang = 'en';
   else if (langParam === 'es') lang = 'es';
 
-  const html = buildQuoteDocumentHtml(row, items, lang);
+  const html = buildQuoteDocumentHtml(row, items, lang, accessories);
   const togglePath = url?.pathname || `/api/quotes/${id}/html`;
   const autoPrint = !url?.searchParams?.has('lang');
 
@@ -5713,7 +6673,7 @@ async function resetSeed(env, actor) {
         (id, name, tagline, address, phone, email, registration_number,
          accepted_methods, cashtag, venmo_handle, apple_pay_enabled, stripe_connected, website, business_type)
        VALUES ('singleton','Muy Rico','Familia · Tradición · Sabor','Holland, MI','(616) 218-3582',
-        'hello@muy-rico.com','',?,'$MuyRicoBakery','@Muy-Rico',1,0,'https://muy-rico.com','cottage')`
+        'hello@muy-rico.com','',?,'$MuyRicoLLC','@MuyRicoVeryDelicious',1,0,'https://muy-rico.com','cottage')`
     ).bind(seedMethods).run();
   } catch (err) {
     return json({ error: String(err) }, 500);
@@ -5740,5 +6700,3080 @@ async function getPublicPaymentOptions(env) {
   }
 }
 
+// ─── Market Day POS & WisePOS E Terminal ─────────────────────────────────────
+
+function checkoutApiFetch(env, path, init = {}) {
+  const headers = {
+    ...(init.headers || {}),
+    'X-Webhook-Secret': env.PAYMENT_WEBHOOK_SECRET || '',
+  };
+  if (env.CHECKOUT_API) {
+    return env.CHECKOUT_API.fetch('https://checkout-internal' + path, { ...init, headers });
+  }
+  if (env.CHECKOUT_API_BASE) {
+    return fetch(env.CHECKOUT_API_BASE.replace(/\/$/, '') + path, { ...init, headers });
+  }
+  return Promise.resolve(null);
+}
+
+function normalizeMarketItemRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    department: row.department === '3d_prints' ? '3d_prints' : 'bakery',
+    price_cents: Number(row.price_cents) || 0,
+    taxable: Boolean(Number(row.taxable)),
+    emoji: row.emoji || (row.department === '3d_prints' ? '🖨️' : '🧁'),
+    image_url: row.image_url || null,
+    stock_qty: row.stock_qty === null || row.stock_qty === undefined ? null : Number(row.stock_qty),
+    source_product_id: row.source_product_id || null,
+    display_order: Number(row.display_order) || 0,
+    active: Boolean(Number(row.active)),
+    material_cost_cents: Number(row.material_cost_cents) || 0,
+    packaging_cost_cents: Number(row.packaging_cost_cents) || 0,
+    label_cost_cents: Number(row.label_cost_cents) || 0,
+    labor_minutes: Number(row.labor_minutes) || 0,
+    batch_yield: Math.max(1, Number(row.batch_yield) || 1),
+    filament_grams: Number(row.filament_grams) || 0,
+    filament_cost_per_kg_cents: row.filament_cost_per_kg_cents != null ? Number(row.filament_cost_per_kg_cents) : null,
+    hardware_cost_cents: Number(row.hardware_cost_cents) || 0,
+    print_time_minutes: Number(row.print_time_minutes) || 0,
+    parts_per_plate: Math.max(1, Number(row.parts_per_plate) || 1),
+    failure_rate_pct: row.failure_rate_pct != null ? Number(row.failure_rate_pct) : 5,
+    bundle_items: normalizeBundleItems(row.bundle_items_json, row.id),
+    show_online: Boolean(Number(row.show_online)),
+    print_category: row.print_category || null,
+    public_description: row.public_description || null,
+    public_description_es: row.public_description_es || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at || null,
+  };
+}
+
+function normalizeMarketSaleRow(row) {
+  if (!row) return null;
+  let items = [];
+  try {
+    const parsed = JSON.parse(row.items_json || '[]');
+    if (Array.isArray(parsed)) items = parsed;
+  } catch { /* empty */ }
+  return {
+    ...row,
+    id: Number(row.id),
+    bakery_subtotal_cents: Number(row.bakery_subtotal_cents) || 0,
+    prints_subtotal_cents: Number(row.prints_subtotal_cents) || 0,
+    subtotal_cents: Number(row.subtotal_cents) || 0,
+    tax_rate_bps: Number(row.tax_rate_bps) || 0,
+    tax_cents: Number(row.tax_cents) || 0,
+    tip_cents: Number(row.tip_cents) || 0,
+    total_cents: Number(row.total_cents) || 0,
+    cash_tendered_cents: row.cash_tendered_cents != null ? Number(row.cash_tendered_cents) : null,
+    cash_change_cents: row.cash_change_cents != null ? Number(row.cash_change_cents) : null,
+    items,
+  };
+}
+
+async function getMarketSettingsRow(env) {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO market_settings (id, terminal_mode) VALUES ('singleton', 'demo')"
+  ).run();
+  const row = await env.DB.prepare("SELECT * FROM market_settings WHERE id = 'singleton'").first();
+  let rawPercentages = [10, 15, 20];
+  try {
+    const parsed = JSON.parse(row?.tip_percentages_json || '[10,15,20]');
+    if (Array.isArray(parsed) && parsed.length) rawPercentages = parsed;
+  } catch { /* keep default */ }
+  let rawFixed = [100, 200, 300];
+  try {
+    const parsed = JSON.parse(row?.tip_fixed_amounts_json || '[100,200,300]');
+    if (Array.isArray(parsed) && parsed.length) rawFixed = parsed;
+  } catch { /* keep default */ }
+  const normalizedTips = normalizeTipConfig({
+    tipPercentages: rawPercentages,
+    tipFixedAmounts: rawFixed,
+    smartTipThresholdCents: row?.smart_tip_threshold_cents ?? 1000,
+  });
+  return {
+    tax_rate_bps: Number(row?.tax_rate_bps ?? 600),
+    tax_enabled: row?.tax_enabled !== undefined ? Boolean(Number(row.tax_enabled)) : true,
+    tipping_enabled: row?.tipping_enabled !== undefined ? Boolean(Number(row.tipping_enabled)) : true,
+    tip_percentages: normalizedTips.tipPercentages,
+    tip_fixed_amounts: normalizedTips.tipFixedAmounts,
+    smart_tip_threshold_cents: normalizedTips.smartTipThresholdCents,
+    terminal_mode: ['demo', 'test', 'live'].includes(row?.terminal_mode) ? row.terminal_mode : 'demo',
+    default_reader_id: row?.default_reader_id || null,
+    stripe_location_id: row?.stripe_location_id || null,
+    stripe_terminal_config_id: row?.stripe_terminal_config_id || null,
+    updated_at: row?.updated_at || null,
+  };
+}
+
+async function insertMarketStockLog(env, {
+  marketItemId,
+  itemName,
+  previousQty = null,
+  newQty = null,
+  delta = 0,
+  source,
+  refId = null,
+  note = null,
+  actor = null,
+}) {
+  await env.DB.prepare(
+    `INSERT INTO market_stock_logs
+      (market_item_id, item_name, previous_qty, new_qty, delta, source, ref_id, note, actor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    marketItemId,
+    itemName,
+    previousQty === null || previousQty === undefined ? null : Number(previousQty),
+    newQty === null || newQty === undefined ? null : Number(newQty),
+    Math.round(Number(delta) || 0),
+    source,
+    refId || null,
+    note || null,
+    actor || null,
+  ).run();
+}
+
+async function listMarketStockLogs(url, env) {
+  const itemId = url.searchParams.get('item_id');
+  const source = url.searchParams.get('source');
+  const limit = Math.max(1, Math.min(300, Math.round(Number(url.searchParams.get('limit')) || 100)));
+
+  const clauses = [];
+  const binds = [];
+  if (itemId) {
+    clauses.push('market_item_id = ?');
+    binds.push(itemId);
+  }
+  if (source) {
+    clauses.push('source = ?');
+    binds.push(source);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM market_stock_logs ${where} ORDER BY created_at DESC, id DESC LIMIT ?`
+  ).bind(...binds, limit).all();
+
+  return json({
+    logs: (results || []).map((row) => ({
+      ...row,
+      id: Number(row.id),
+      previous_qty: row.previous_qty != null ? Number(row.previous_qty) : null,
+      new_qty: row.new_qty != null ? Number(row.new_qty) : null,
+      delta: Number(row.delta) || 0,
+    })),
+  });
+}
+
+async function listMarketItems(env, url) {
+  const includeInactive = url.searchParams.get('include_inactive') === '1';
+  const where = includeInactive ? '' : 'WHERE mi.active = 1';
+  const sql = `
+    SELECT mi.*, COALESCE(NULLIF(TRIM(mi.image_url), ''), p.image_url) AS resolved_image_url
+    FROM market_items mi
+    LEFT JOIN products p ON p.id = mi.source_product_id
+    ${where}
+    ORDER BY mi.display_order ASC, mi.created_at ASC
+  `;
+  const { results } = await env.DB.prepare(sql).all();
+  return json({
+    items: (results || []).map((row) =>
+      normalizeMarketItemRow({ ...row, image_url: row.resolved_image_url })
+    ),
+  });
+}
+
+async function validateMarketBundleItems(env, rawBundleItems, selfId = null) {
+  const clean = normalizeBundleItems(rawBundleItems, selfId);
+  if (clean.length === 0) {
+    return { ok: true, bundleItems: [] };
+  }
+
+  if (selfId) {
+    const { results: parentBundles } = await env.DB.prepare(
+      'SELECT id, bundle_items_json FROM market_items WHERE bundle_items_json IS NOT NULL AND id != ?'
+    ).bind(selfId).all();
+    for (const parent of parentBundles || []) {
+      const comps = normalizeBundleItems(parent.bundle_items_json, parent.id);
+      if (comps.some((c) => c.item_id === selfId)) {
+        return {
+          ok: false,
+          error: 'This item is already included in another set and cannot also be a set itself',
+        };
+      }
+    }
+  }
+
+  const ids = clean.map((c) => c.item_id);
+  const placeholders = ids.map(() => '?').join(', ');
+  const { results: rows } = await env.DB.prepare(
+    `SELECT id, name, bundle_items_json FROM market_items WHERE id IN (${placeholders})`
+  ).bind(...ids).all();
+
+  const foundById = new Map((rows || []).map((r) => [r.id, r]));
+  for (const comp of clean) {
+    const row = foundById.get(comp.item_id);
+    if (!row) {
+      return { ok: false, error: 'One or more included items do not exist' };
+    }
+    if (normalizeBundleItems(row.bundle_items_json, row.id).length > 0) {
+      return { ok: false, error: 'Sets cannot include other sets (nested bundles are not allowed)' };
+    }
+  }
+
+  return { ok: true, bundleItems: clean };
+}
+
+async function createMarketItem(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name || '').trim();
+  const department = body.department;
+  const priceCents = Number(body.price_cents);
+  if (!name) return json({ error: 'Item name is required' }, 400);
+  if (!ALLOWED_MARKET_DEPARTMENTS.includes(department)) {
+    return json({ error: 'Invalid department' }, 400);
+  }
+  if (!Number.isInteger(priceCents) || priceCents < 0) {
+    return json({ error: 'price_cents must be a non-negative integer' }, 400);
+  }
+
+  const id = body.id ? String(body.id).trim() : `mkt_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+
+  let bundleItemsJson = null;
+  if (body.bundle_items !== undefined) {
+    const validation = await validateMarketBundleItems(env, body.bundle_items, id);
+    if (!validation.ok) return json({ error: validation.error }, 400);
+    bundleItemsJson = validation.bundleItems.length > 0 ? JSON.stringify(validation.bundleItems) : null;
+  }
+
+  const taxable = body.taxable !== undefined ? (body.taxable ? 1 : 0) : (department === '3d_prints' ? 1 : 0);
+  const emoji = String(body.emoji || (department === '3d_prints' ? '🖨️' : '🧁')).trim() || '🧁';
+  const imageUrl = body.image_url ? String(body.image_url).trim() || null : null;
+  const stockQty = bundleItemsJson !== null
+    ? null
+    : (body.stock_qty === '' || body.stock_qty == null ? null : Math.max(0, Math.round(Number(body.stock_qty))));
+  const sourceProductId = body.source_product_id ? String(body.source_product_id).trim() : null;
+  const displayOrder = Number.isFinite(Number(body.display_order)) ? Math.round(Number(body.display_order)) : 0;
+
+  const materialCostCents = Math.max(0, Math.round(Number(body.material_cost_cents) || 0));
+  const packagingCostCents = Math.max(0, Math.round(Number(body.packaging_cost_cents) || 0));
+  const labelCostCents = Math.max(0, Math.round(Number(body.label_cost_cents) || 0));
+  const laborMinutes = Math.max(0, Number(body.labor_minutes) || 0);
+  const batchYield = Math.max(1, Math.round(Number(body.batch_yield) || 1));
+  const filamentGrams = Math.max(0, Number(body.filament_grams) || 0);
+  const filamentCostPerKgCents = body.filament_cost_per_kg_cents === '' || body.filament_cost_per_kg_cents == null
+    ? null
+    : Math.max(0, Math.round(Number(body.filament_cost_per_kg_cents) || 0));
+  const hardwareCostCents = Math.max(0, Math.round(Number(body.hardware_cost_cents) || 0));
+  const printTimeMinutes = Math.max(0, Number(body.print_time_minutes) || 0);
+  const partsPerPlate = Math.max(1, Math.round(Number(body.parts_per_plate) || 1));
+  const failureRatePct = body.failure_rate_pct === '' || body.failure_rate_pct == null
+    ? 5
+    : Math.max(0, Math.min(95, Number(body.failure_rate_pct) || 0));
+  const showOnline = department === '3d_prints' && body.show_online ? 1 : 0;
+  const printCategory = body.print_category ? String(body.print_category).trim().slice(0, 60) || null : null;
+  const publicDescription = body.public_description ? String(body.public_description).trim().slice(0, 600) || null : null;
+  const publicDescriptionEs = body.public_description_es ? String(body.public_description_es).trim().slice(0, 600) || null : null;
+
+  await env.DB.prepare(
+    `INSERT INTO market_items
+      (id, name, department, price_cents, taxable, emoji, image_url, stock_qty, source_product_id, display_order, active,
+       material_cost_cents, packaging_cost_cents, label_cost_cents, labor_minutes, batch_yield,
+       filament_grams, filament_cost_per_kg_cents, hardware_cost_cents, print_time_minutes, parts_per_plate, failure_rate_pct,
+       bundle_items_json, show_online, print_category, public_description, public_description_es, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+  ).bind(
+    id, name, department, priceCents, taxable, emoji, imageUrl, stockQty, sourceProductId, displayOrder,
+    materialCostCents, packagingCostCents, labelCostCents, laborMinutes, batchYield,
+    filamentGrams, filamentCostPerKgCents, hardwareCostCents, printTimeMinutes, partsPerPlate, failureRatePct,
+    bundleItemsJson, showOnline, printCategory, publicDescription, publicDescriptionEs,
+  ).run();
+
+  const created = await env.DB.prepare('SELECT * FROM market_items WHERE id = ?').bind(id).first();
+  return json({ item: normalizeMarketItemRow(created) }, 201);
+}
+
+async function updateMarketItem(id, request, env, actorName = null) {
+  const existing = await env.DB.prepare('SELECT * FROM market_items WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Market item not found' }, 404);
+
+  const body = await request.json().catch(() => ({}));
+  const name = body.name !== undefined ? String(body.name || '').trim() : existing.name;
+  if (!name) return json({ error: 'Item name cannot be empty' }, 400);
+
+  const department = body.department !== undefined ? body.department : existing.department;
+  if (!ALLOWED_MARKET_DEPARTMENTS.includes(department)) {
+    return json({ error: 'Invalid department' }, 400);
+  }
+
+  const priceCents = body.price_cents !== undefined ? Number(body.price_cents) : Number(existing.price_cents);
+  if (!Number.isInteger(priceCents) || priceCents < 0) {
+    return json({ error: 'price_cents must be a non-negative integer' }, 400);
+  }
+
+  let bundleItemsJson = existing.bundle_items_json ?? null;
+  if (body.bundle_items !== undefined) {
+    const validation = await validateMarketBundleItems(env, body.bundle_items, id);
+    if (!validation.ok) return json({ error: validation.error }, 400);
+    bundleItemsJson = validation.bundleItems.length > 0 ? JSON.stringify(validation.bundleItems) : null;
+  }
+
+  const taxable = body.taxable !== undefined ? (body.taxable ? 1 : 0) : Number(existing.taxable);
+  const emoji = body.emoji !== undefined ? (String(body.emoji || '').trim() || existing.emoji) : existing.emoji;
+  const imageUrl = body.image_url !== undefined
+    ? (body.image_url ? String(body.image_url).trim() || null : null)
+    : (existing.image_url || null);
+  const stockQty = bundleItemsJson !== null
+    ? null
+    : (body.stock_qty === undefined
+      ? existing.stock_qty
+      : (body.stock_qty === null || body.stock_qty === '' ? null : Math.max(0, Math.round(Number(body.stock_qty)))));
+  const displayOrder = body.display_order !== undefined ? Math.round(Number(body.display_order) || 0) : Number(existing.display_order);
+  const active = body.active !== undefined ? (body.active ? 1 : 0) : Number(existing.active);
+
+  const materialCostCents = body.material_cost_cents !== undefined
+    ? Math.max(0, Math.round(Number(body.material_cost_cents) || 0))
+    : Number(existing.material_cost_cents || 0);
+  const packagingCostCents = body.packaging_cost_cents !== undefined
+    ? Math.max(0, Math.round(Number(body.packaging_cost_cents) || 0))
+    : Number(existing.packaging_cost_cents || 0);
+  const labelCostCents = body.label_cost_cents !== undefined
+    ? Math.max(0, Math.round(Number(body.label_cost_cents) || 0))
+    : Number(existing.label_cost_cents || 0);
+  const laborMinutes = body.labor_minutes !== undefined
+    ? Math.max(0, Number(body.labor_minutes) || 0)
+    : Number(existing.labor_minutes || 0);
+  const batchYield = body.batch_yield !== undefined
+    ? Math.max(1, Math.round(Number(body.batch_yield) || 1))
+    : Math.max(1, Number(existing.batch_yield || 1));
+  const filamentGrams = body.filament_grams !== undefined
+    ? Math.max(0, Number(body.filament_grams) || 0)
+    : Number(existing.filament_grams || 0);
+  const filamentCostPerKgCents = body.filament_cost_per_kg_cents === undefined
+    ? (existing.filament_cost_per_kg_cents ?? null)
+    : (body.filament_cost_per_kg_cents === null || body.filament_cost_per_kg_cents === ''
+      ? null
+      : Math.max(0, Math.round(Number(body.filament_cost_per_kg_cents) || 0)));
+  const hardwareCostCents = body.hardware_cost_cents !== undefined
+    ? Math.max(0, Math.round(Number(body.hardware_cost_cents) || 0))
+    : Number(existing.hardware_cost_cents || 0);
+  const printTimeMinutes = body.print_time_minutes !== undefined
+    ? Math.max(0, Number(body.print_time_minutes) || 0)
+    : Number(existing.print_time_minutes || 0);
+  const partsPerPlate = body.parts_per_plate !== undefined
+    ? Math.max(1, Math.round(Number(body.parts_per_plate) || 1))
+    : Math.max(1, Number(existing.parts_per_plate || 1));
+  const failureRatePct = body.failure_rate_pct !== undefined
+    ? Math.max(0, Math.min(95, Number(body.failure_rate_pct) || 0))
+    : Number(existing.failure_rate_pct ?? 5);
+  const showOnline = department === '3d_prints'
+    ? (body.show_online !== undefined ? (body.show_online ? 1 : 0) : Number(existing.show_online || 0))
+    : 0;
+  const printCategory = body.print_category !== undefined
+    ? (body.print_category ? String(body.print_category).trim().slice(0, 60) || null : null)
+    : (existing.print_category || null);
+  const publicDescription = body.public_description !== undefined
+    ? (body.public_description ? String(body.public_description).trim().slice(0, 600) || null : null)
+    : (existing.public_description || null);
+  const publicDescriptionEs = body.public_description_es !== undefined
+    ? (body.public_description_es ? String(body.public_description_es).trim().slice(0, 600) || null : null)
+    : (existing.public_description_es || null);
+
+  await env.DB.prepare(
+    `UPDATE market_items
+     SET name = ?, department = ?, price_cents = ?, taxable = ?, emoji = ?, image_url = ?, stock_qty = ?, display_order = ?, active = ?,
+         material_cost_cents = ?, packaging_cost_cents = ?, label_cost_cents = ?, labor_minutes = ?, batch_yield = ?,
+         filament_grams = ?, filament_cost_per_kg_cents = ?, hardware_cost_cents = ?, print_time_minutes = ?, parts_per_plate = ?, failure_rate_pct = ?,
+         bundle_items_json = ?, show_online = ?, print_category = ?, public_description = ?, public_description_es = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).bind(
+    name, department, priceCents, taxable, emoji, imageUrl, stockQty, displayOrder, active,
+    materialCostCents, packagingCostCents, labelCostCents, laborMinutes, batchYield,
+    filamentGrams, filamentCostPerKgCents, hardwareCostCents, printTimeMinutes, partsPerPlate, failureRatePct,
+    bundleItemsJson, showOnline, printCategory, publicDescription, publicDescriptionEs, id,
+  ).run();
+
+  const prevStockQty = existing.stock_qty == null ? null : Number(existing.stock_qty);
+  const nextStockQtyNorm = stockQty == null ? null : Number(stockQty);
+  if (prevStockQty !== nextStockQtyNorm) {
+    const delta = (nextStockQtyNorm ?? 0) - (prevStockQty ?? 0);
+    await insertMarketStockLog(env, {
+      marketItemId: id,
+      itemName: name,
+      previousQty: prevStockQty,
+      newQty: nextStockQtyNorm,
+      delta,
+      source: 'manual_adjust',
+      refId: null,
+      note: typeof body.stock_note === 'string' && body.stock_note.trim() ? body.stock_note.trim().slice(0, 200) : null,
+      actor: actorName || null,
+    });
+  }
+
+  const updated = await env.DB.prepare(
+    `SELECT mi.*, COALESCE(NULLIF(TRIM(mi.image_url), ''), p.image_url) AS resolved_image_url
+     FROM market_items mi
+     LEFT JOIN products p ON p.id = mi.source_product_id
+     WHERE mi.id = ?`
+  ).bind(id).first();
+  return json({ item: normalizeMarketItemRow({ ...updated, image_url: updated?.resolved_image_url }) });
+}
+
+async function deleteMarketItem(id, env) {
+  const existing = await env.DB.prepare('SELECT id FROM market_items WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Market item not found' }, 404);
+  await env.DB.prepare("UPDATE market_items SET active = 0, updated_at = datetime('now') WHERE id = ?").bind(id).run();
+  return json({ ok: true });
+}
+
+async function importMarketItemsFromMenu(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const requested = Array.isArray(body.items) ? body.items : [];
+  if (!requested.length) return json({ error: 'items array is required' }, 400);
+
+  const imported = [];
+  for (const entry of requested) {
+    const productId = String(entry?.product_id || '').trim();
+    if (!productId) continue;
+    const prod = await env.DB.prepare('SELECT * FROM products WHERE id = ?').bind(productId).first();
+    if (!prod) continue;
+
+    const id = `mkt_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const name = String(entry.name || prod.name).trim();
+    const priceCents = Number.isInteger(Number(entry.price_cents)) && Number(entry.price_cents) >= 0
+      ? Number(entry.price_cents)
+      : Math.round(Number(prod.price || 0) * 100);
+    const stockQty = entry.stock_qty === '' || entry.stock_qty == null
+      ? null
+      : Math.max(0, Math.round(Number(entry.stock_qty)));
+    const emoji = prod.emoji || '🧁';
+    const imageUrl = prod.image_url || null;
+
+    await env.DB.prepare(
+      `INSERT INTO market_items
+        (id, name, department, price_cents, taxable, emoji, image_url, stock_qty, source_product_id, display_order, active,
+         packaging_cost_cents, label_cost_cents, labor_minutes, batch_yield, updated_at)
+       VALUES (?, ?, 'bakery', ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, datetime('now'))`
+    ).bind(
+      id, name, priceCents, emoji, imageUrl, stockQty, prod.id, Number(prod.display_order) || 0,
+      Math.max(0, Number(prod.packaging_cost_cents) || 0),
+      Math.max(0, Number(prod.label_cost_cents) || 0),
+      Math.max(0, Number(prod.labor_minutes) || 0),
+      Math.max(1, Number(prod.batch_yield) || 1),
+    ).run();
+
+    const row = await env.DB.prepare('SELECT * FROM market_items WHERE id = ?').bind(id).first();
+    if (row) imported.push(normalizeMarketItemRow(row));
+  }
+
+  return json({ items: imported }, 201);
+}
+
+async function getMarketSettings(env) {
+  const settings = await getMarketSettingsRow(env);
+  let terminalKeys = { hasLiveKey: false, hasTestKey: false, checkoutReachable: false };
+  try {
+    const res = await checkoutApiFetch(env, '/terminal/config');
+    if (res && res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data) {
+        terminalKeys = {
+          hasLiveKey: Boolean(data.hasLiveKey),
+          hasTestKey: Boolean(data.hasTestKey),
+          checkoutReachable: true,
+        };
+      }
+    }
+  } catch { /* fallback to unreachable */ }
+  return json({ settings, terminalKeys });
+}
+
+async function updateMarketSettings(request, env) {
+  const current = await getMarketSettingsRow(env);
+  const body = await request.json().catch(() => ({}));
+
+  const taxRateBps = body.tax_rate_bps !== undefined
+    ? Math.max(0, Math.min(2500, Math.round(Number(body.tax_rate_bps) || 0)))
+    : current.tax_rate_bps;
+  const taxEnabled = body.tax_enabled !== undefined ? (body.tax_enabled ? 1 : 0) : (current.tax_enabled ? 1 : 0);
+  const tippingEnabled = body.tipping_enabled !== undefined ? (body.tipping_enabled ? 1 : 0) : (current.tipping_enabled ? 1 : 0);
+  const normalizedTips = normalizeTipConfig({
+    tipPercentages: Array.isArray(body.tip_percentages) && body.tip_percentages.length
+      ? body.tip_percentages
+      : current.tip_percentages,
+    tipFixedAmounts: Array.isArray(body.tip_fixed_amounts) && body.tip_fixed_amounts.length
+      ? body.tip_fixed_amounts
+      : current.tip_fixed_amounts,
+    smartTipThresholdCents: body.smart_tip_threshold_cents !== undefined
+      ? body.smart_tip_threshold_cents
+      : current.smart_tip_threshold_cents,
+  });
+  const tipPercentagesJson = JSON.stringify(normalizedTips.tipPercentages);
+  const tipFixedAmountsJson = JSON.stringify(normalizedTips.tipFixedAmounts);
+  const smartTipThresholdCents = normalizedTips.smartTipThresholdCents;
+  const terminalMode = ['demo', 'test', 'live'].includes(body.terminal_mode)
+    ? body.terminal_mode
+    : current.terminal_mode;
+  const defaultReaderId = body.default_reader_id !== undefined
+    ? (body.default_reader_id ? String(body.default_reader_id).trim() : null)
+    : current.default_reader_id;
+  const stripeLocationId = body.stripe_location_id !== undefined
+    ? (body.stripe_location_id ? String(body.stripe_location_id).trim() : null)
+    : current.stripe_location_id;
+  const stripeTerminalConfigId = body.stripe_terminal_config_id !== undefined
+    ? (body.stripe_terminal_config_id ? String(body.stripe_terminal_config_id).trim() : null)
+    : current.stripe_terminal_config_id;
+
+  await env.DB.prepare(
+    `UPDATE market_settings
+     SET tax_rate_bps = ?, tax_enabled = ?, tipping_enabled = ?, tip_percentages_json = ?,
+         tip_fixed_amounts_json = ?, smart_tip_threshold_cents = ?, stripe_terminal_config_id = ?,
+         terminal_mode = ?, default_reader_id = ?, stripe_location_id = ?, updated_at = datetime('now')
+     WHERE id = 'singleton'`
+  ).bind(
+    taxRateBps,
+    taxEnabled,
+    tippingEnabled,
+    tipPercentagesJson,
+    tipFixedAmountsJson,
+    smartTipThresholdCents,
+    stripeTerminalConfigId,
+    terminalMode,
+    defaultReaderId,
+    stripeLocationId
+  ).run();
+
+  return await getMarketSettings(env);
+}
+
+async function listMarketTerminalReaders(url, env) {
+  const settings = await getMarketSettingsRow(env);
+  const mode = ['demo', 'test', 'live'].includes(url.searchParams.get('mode'))
+    ? url.searchParams.get('mode')
+    : settings.terminal_mode;
+
+  if (mode === 'demo') {
+    return json({
+      mode: 'demo',
+      readers: [
+        {
+          id: 'tmr_demo_wisepos_e',
+          label: 'Demo WisePOS E (Local Simulator)',
+          device_type: 'simulated_wisepos_e',
+          status: 'online',
+          ip_address: 'Simulated',
+        },
+      ],
+      locations: [],
+    });
+  }
+
+  try {
+    const res = await checkoutApiFetch(env, `/terminal/readers?mode=${encodeURIComponent(mode)}`);
+    if (!res) {
+      return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return json(data, res.status);
+    return json({ mode, readers: data.readers || [], locations: data.locations || [] });
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 502);
+  }
+}
+
+async function registerMarketTerminalReader(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === 'test' ? 'test' : 'live';
+  const res = await checkoutApiFetch(env, '/terminal/readers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode,
+      registration_code: body.registration_code,
+      label: body.label,
+      location_id: body.location_id,
+    }),
+  });
+  if (!res) {
+    return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return json(data, res.status);
+
+  if (body.set_as_default !== false && data.reader?.id) {
+    await getMarketSettingsRow(env);
+    await env.DB.prepare(
+      `UPDATE market_settings
+       SET terminal_mode = ?, default_reader_id = ?, stripe_location_id = COALESCE(?, stripe_location_id), updated_at = datetime('now')
+       WHERE id = 'singleton'`
+    ).bind(mode, data.reader.id, data.location_id || null).run();
+  }
+  return json(data, 201);
+}
+
+async function getMarketTerminalTippingStatus(url, env) {
+  const settings = await getMarketSettingsRow(env);
+  const mode = ['demo', 'test', 'live'].includes(url.searchParams.get('mode'))
+    ? url.searchParams.get('mode')
+    : settings.terminal_mode;
+
+  if (mode === 'demo') {
+    return json({
+      ok: true,
+      mode: 'demo',
+      demo: true,
+      configured: settings.tipping_enabled,
+      configuration_id: null,
+      location_id: settings.stripe_location_id || null,
+      is_location_override: false,
+      has_splashscreen: false,
+      tipping_usd: settings.tipping_enabled
+        ? {
+            percentages: settings.tip_percentages,
+            fixed_amounts: settings.tip_fixed_amounts,
+            smart_tip_threshold: settings.smart_tip_threshold_cents,
+          }
+        : null,
+    });
+  }
+
+  try {
+    const qs = new URLSearchParams({ mode });
+    if (settings.stripe_location_id) qs.set('location_id', settings.stripe_location_id);
+    const res = await checkoutApiFetch(env, `/terminal/tipping-config?${qs.toString()}`);
+    if (!res) {
+      return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return json(data, res.status);
+    return json(data);
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 502);
+  }
+}
+
+async function syncMarketTerminalTipping(request, env) {
+  const settings = await getMarketSettingsRow(env);
+  const body = await request.json().catch(() => ({}));
+  const mode = ['demo', 'test', 'live'].includes(body.mode) ? body.mode : settings.terminal_mode;
+
+  const tippingEnabled = body.tipping_enabled !== undefined ? Boolean(body.tipping_enabled) : settings.tipping_enabled;
+  const normalizedTips = normalizeTipConfig({
+    tipPercentages: body.tip_percentages ?? settings.tip_percentages,
+    tipFixedAmounts: body.tip_fixed_amounts ?? settings.tip_fixed_amounts,
+    smartTipThresholdCents: body.smart_tip_threshold_cents ?? settings.smart_tip_threshold_cents,
+  });
+
+  if (mode === 'demo') {
+    return json({
+      ok: true,
+      mode: 'demo',
+      synced: false,
+      configured: tippingEnabled,
+      note: 'Demo simulator uses local tipping setting directly.',
+    });
+  }
+
+  try {
+    const res = await checkoutApiFetch(env, '/terminal/tipping-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode,
+        location_id: body.location_id || settings.stripe_location_id || undefined,
+        tipping_enabled: tippingEnabled,
+        tip_percentages: normalizedTips.tipPercentages,
+        tip_fixed_amounts: normalizedTips.tipFixedAmounts,
+        smart_tip_threshold_cents: normalizedTips.smartTipThresholdCents,
+      }),
+    });
+    if (!res) {
+      return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return json(data, res.status);
+
+    await env.DB.prepare(
+      `UPDATE market_settings
+       SET stripe_terminal_config_id = COALESCE(?, stripe_terminal_config_id),
+           stripe_location_id = COALESCE(?, stripe_location_id),
+           updated_at = datetime('now')
+       WHERE id = 'singleton'`
+    ).bind(data.configuration_id || null, data.location_id || null).run();
+
+    return json(data);
+  } catch (e) {
+    return json({ error: String(e?.message || e) }, 502);
+  }
+}
+
+async function decrementMarketStockForSale(env, items, { saleNumber = null, actorName = null } = {}) {
+  const itemIds = Array.from(
+    new Set(
+      (items || [])
+        .filter((item) => item && item.itemId && !item.isCustom)
+        .map((item) => String(item.itemId))
+    )
+  );
+  if (itemIds.length === 0) return;
+
+  const placeholders = itemIds.map(() => '?').join(', ');
+  const { results } = await env.DB.prepare(
+    `SELECT id, bundle_items_json FROM market_items WHERE id IN (${placeholders})`
+  ).bind(...itemIds).all();
+
+  const byId = new Map((results || []).map((row) => [row.id, row]));
+  const deductions = expandMarketStockDeductions(items, byId);
+
+  for (const { itemId, qty } of deductions) {
+    if (qty <= 0) continue;
+    const row = await env.DB.prepare(
+      'SELECT id, name, stock_qty FROM market_items WHERE id = ? AND stock_qty IS NOT NULL'
+    ).bind(itemId).first();
+    if (!row) continue;
+    const prevQty = Number(row.stock_qty);
+    const nextQty = Math.max(0, prevQty - qty);
+    await env.DB.prepare(
+      `UPDATE market_items
+       SET stock_qty = ?, updated_at = datetime('now')
+       WHERE id = ? AND stock_qty IS NOT NULL`
+    ).bind(nextQty, itemId).run();
+
+    await insertMarketStockLog(env, {
+      marketItemId: itemId,
+      itemName: row.name,
+      previousQty: prevQty,
+      newQty: nextQty,
+      delta: nextQty - prevQty,
+      source: 'sale',
+      refId: saleNumber || null,
+      note: saleNumber ? `POS sale ${saleNumber}` : 'POS sale',
+      actor: actorName || null,
+    });
+  }
+}
+
+async function restoreMarketStockForSale(env, items, { saleNumber = null, actorName = null } = {}) {
+  const itemIds = Array.from(
+    new Set(
+      (items || [])
+        .filter((item) => item && item.itemId && !item.isCustom)
+        .map((item) => String(item.itemId))
+    )
+  );
+  if (itemIds.length === 0) return;
+
+  const placeholders = itemIds.map(() => '?').join(', ');
+  const { results } = await env.DB.prepare(
+    `SELECT id, bundle_items_json FROM market_items WHERE id IN (${placeholders})`
+  ).bind(...itemIds).all();
+
+  const byId = new Map((results || []).map((row) => [row.id, row]));
+  const additions = expandMarketStockDeductions(items, byId);
+
+  for (const { itemId, qty } of additions) {
+    if (qty <= 0) continue;
+    const row = await env.DB.prepare(
+      'SELECT id, name, stock_qty FROM market_items WHERE id = ? AND stock_qty IS NOT NULL'
+    ).bind(itemId).first();
+    if (!row) continue;
+    const prevQty = Number(row.stock_qty);
+    const nextQty = prevQty + qty;
+    await env.DB.prepare(
+      `UPDATE market_items
+       SET stock_qty = ?, updated_at = datetime('now')
+       WHERE id = ? AND stock_qty IS NOT NULL`
+    ).bind(nextQty, itemId).run();
+
+    await insertMarketStockLog(env, {
+      marketItemId: itemId,
+      itemName: row.name,
+      previousQty: prevQty,
+      newQty: nextQty,
+      delta: qty,
+      source: 'void_restore',
+      refId: saleNumber || null,
+      note: saleNumber ? `Voided sale ${saleNumber}` : 'Voided sale',
+      actor: actorName || null,
+    });
+  }
+}
+
+async function sendMarketSaleReceiptEmail(sale, email, env, isLocal = false) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail) return { ok: false, error: 'Email address is required' };
+  if (!env.RESEND_API_KEY) {
+    if (isLocal) {
+      return { ok: true, simulated: true };
+    }
+    return { ok: false, error: 'Email service (RESEND_API_KEY) is not configured' };
+  }
+
+  const normalized = normalizeMarketSaleRow(sale);
+  const html = buildMarketReceiptHtml(normalized);
+  const text = buildMarketReceiptText(normalized);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + env.RESEND_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: env.EMAIL_FROM || 'orders@muy-rico.com',
+      to: [cleanEmail],
+      subject: `Muy Rico Market Receipt — ${normalized.sale_number}`,
+      text,
+      html,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error('Resend market receipt failed:', res.status, errText);
+    return { ok: false, error: 'Failed to send email receipt' };
+  }
+  const data = await res.json().catch(() => ({}));
+  return { ok: true, messageId: data.id || null };
+}
+
+async function finalizeMarketSalePaid(
+  env,
+  ctx,
+  saleId,
+  { tipCents, settledCents, subMethod, paymentIntentId } = {},
+  isLocal = false
+) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return { notFound: true };
+
+  const basePreTip = Number(sale.subtotal_cents) + Number(sale.tax_cents);
+  const finalTip = tipCents != null && Number.isFinite(Number(tipCents))
+    ? Math.max(0, Math.round(Number(tipCents)))
+    : Number(sale.tip_cents || 0);
+  const finalTotal = settledCents != null && Number.isFinite(Number(settledCents)) && Number(settledCents) > 0
+    ? Math.round(Number(settledCents))
+    : basePreTip + finalTip;
+
+  // Atomic pending -> paid guard ensures stock decrement and receipt emails run at most once.
+  const upd = await env.DB.prepare(
+    `UPDATE market_sales
+     SET payment_status = 'paid',
+         tip_cents = ?,
+         total_cents = ?,
+         payment_sub_method = COALESCE(?, payment_sub_method),
+         stripe_payment_intent_id = COALESCE(?, stripe_payment_intent_id)
+     WHERE id = ? AND payment_status = 'pending'`
+  ).bind(finalTip, finalTotal, subMethod || null, paymentIntentId || null, saleId).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if ((upd.meta?.changes || 0) === 1 && updated) {
+    const normalized = normalizeMarketSaleRow(updated);
+    await decrementMarketStockForSale(env, normalized.items, {
+      saleNumber: normalized.sale_number,
+      actorName: normalized.actor || null,
+    });
+    if (normalized.customer_email) {
+      const emailWork = (async () => {
+        const sent = await sendMarketSaleReceiptEmail(normalized, normalized.customer_email, env, isLocal);
+        if (sent.ok) {
+          await env.DB.prepare("UPDATE market_sales SET receipt_sent_at = datetime('now') WHERE id = ?")
+            .bind(saleId).run();
+        }
+      })();
+      if (ctx) ctx.waitUntil(emailWork);
+      else await emailWork;
+    }
+  }
+  const finalRow = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  return { sale: normalizeMarketSaleRow(finalRow) };
+}
+
+async function createMarketSale(request, env, ctx, actorName, isLocal) {
+  const body = await request.json().catch(() => ({}));
+  const method = body.payment_method;
+  if (!ALLOWED_MARKET_METHODS.includes(method)) {
+    return json({ error: `Invalid payment_method. Must be one of: ${ALLOWED_MARKET_METHODS.join(', ')}` }, 400);
+  }
+
+  const settings = await getMarketSettingsRow(env);
+  let totals;
+  try {
+    totals = computeMarketTotals(body.items, settings, body.tip_cents || 0);
+  } catch (err) {
+    return json({ error: String(err?.message || err) }, 400);
+  }
+
+  const saleDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.sale_date || ''))
+    ? String(body.sale_date)
+    : new Date().toISOString().slice(0, 10);
+
+  const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM market_sales WHERE sale_date = ?')
+    .bind(saleDate).first();
+  const seq = Number(countRow?.cnt || 0) + 1;
+  const saleNumber = `MKT-${saleDate.replace(/-/g, '')}-${String(seq).padStart(3, '0')}`;
+
+  const cashTenderedCents = method === 'cash' && body.cash_tendered_cents != null
+    ? Math.max(0, Math.round(Number(body.cash_tendered_cents)))
+    : null;
+  const cashChangeCents = method === 'cash' && cashTenderedCents != null
+    ? Math.max(0, cashTenderedCents - totals.totalCents)
+    : null;
+
+  const customerEmail = body.customer_email ? String(body.customer_email).trim() : null;
+  const notes = body.notes ? String(body.notes).trim() : null;
+
+  if (method !== 'stripe_terminal') {
+    const ins = await env.DB.prepare(
+      `INSERT INTO market_sales
+        (sale_number, sale_date, items_json, bakery_subtotal_cents, prints_subtotal_cents,
+         subtotal_cents, tax_rate_bps, tax_cents, tip_cents, total_cents,
+         payment_method, cash_tendered_cents, cash_change_cents, payment_status,
+         terminal_mode, customer_email, notes, actor)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', 'live', ?, ?, ?)`
+    ).bind(
+      saleNumber,
+      saleDate,
+      JSON.stringify(totals.items),
+      totals.bakerySubtotalCents,
+      totals.printsSubtotalCents,
+      totals.subtotalCents,
+      totals.taxRateBps,
+      totals.taxCents,
+      totals.tipCents,
+      totals.totalCents,
+      method,
+      cashTenderedCents,
+      cashChangeCents,
+      customerEmail,
+      notes,
+      actorName
+    ).run();
+
+    const saleId = ins.meta?.last_row_id;
+    await decrementMarketStockForSale(env, totals.items, { saleNumber, actorName });
+    let sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+    if (customerEmail && sale) {
+      const emailWork = (async () => {
+        const sent = await sendMarketSaleReceiptEmail(sale, customerEmail, env, isLocal);
+        if (sent.ok) {
+          await env.DB.prepare("UPDATE market_sales SET receipt_sent_at = datetime('now') WHERE id = ?")
+            .bind(saleId).run();
+        }
+      })();
+      if (ctx) ctx.waitUntil(emailWork);
+      else await emailWork;
+      sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+    }
+    return json({ sale: normalizeMarketSaleRow(sale) }, 201);
+  }
+
+  // WisePOS E / PocketVendor Tap to Pay checkout
+  const terminalMode = settings.terminal_mode;
+  const isPocketVendor = body.terminal_provider === 'pocketvendor';
+  if (totals.preTipTotalCents < 50) {
+    return json({ error: 'Stripe card payments require a total of at least $0.50' }, 400);
+  }
+
+  if (isPocketVendor) {
+    const pvMode = terminalMode === 'demo' ? 'demo' : 'live';
+    const ins = await env.DB.prepare(
+      `INSERT INTO market_sales
+        (sale_number, sale_date, items_json, bakery_subtotal_cents, prints_subtotal_cents,
+         subtotal_cents, tax_rate_bps, tax_cents, tip_cents, total_cents,
+         payment_method, payment_status, stripe_reader_id, terminal_mode, customer_email, notes, actor)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'stripe_terminal', 'pending', 'pocketvendor_iphone', ?, ?, ?, ?)`
+    ).bind(
+      saleNumber,
+      saleDate,
+      JSON.stringify(totals.items),
+      totals.bakerySubtotalCents,
+      totals.printsSubtotalCents,
+      totals.subtotalCents,
+      totals.taxRateBps,
+      totals.taxCents,
+      totals.preTipTotalCents,
+      pvMode,
+      customerEmail,
+      notes,
+      actorName
+    ).run();
+
+    const saleId = ins.meta?.last_row_id;
+    if (pvMode === 'demo') {
+      const demoPi = `pi_demo_pv_${saleId}_${Date.now().toString(36)}`;
+      await env.DB.prepare('UPDATE market_sales SET stripe_payment_intent_id = ? WHERE id = ?')
+        .bind(demoPi, saleId).run();
+    }
+    const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+    return json({ sale: normalizeMarketSaleRow(sale), status: 'awaiting_pocketvendor' }, 201);
+  }
+
+  const readerId = terminalMode === 'demo'
+    ? (body.reader_id || 'tmr_demo_wisepos_e')
+    : String(body.reader_id || settings.default_reader_id || '').trim();
+
+  if (terminalMode !== 'demo' && !readerId) {
+    return json({ error: 'No WisePOS E reader selected. Register or select a reader in Settings.' }, 400);
+  }
+
+  const ins = await env.DB.prepare(
+    `INSERT INTO market_sales
+      (sale_number, sale_date, items_json, bakery_subtotal_cents, prints_subtotal_cents,
+       subtotal_cents, tax_rate_bps, tax_cents, tip_cents, total_cents,
+       payment_method, payment_status, stripe_reader_id, terminal_mode, customer_email, notes, actor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'stripe_terminal', 'pending', ?, ?, ?, ?, ?)`
+  ).bind(
+    saleNumber,
+    saleDate,
+    JSON.stringify(totals.items),
+    totals.bakerySubtotalCents,
+    totals.printsSubtotalCents,
+    totals.subtotalCents,
+    totals.taxRateBps,
+    totals.taxCents,
+    totals.preTipTotalCents,
+    readerId,
+    terminalMode,
+    customerEmail,
+    notes,
+    actorName
+  ).run();
+
+  const saleId = ins.meta?.last_row_id;
+
+  if (terminalMode === 'demo') {
+    const demoPi = `pi_demo_${saleId}_${Date.now().toString(36)}`;
+    await env.DB.prepare('UPDATE market_sales SET stripe_payment_intent_id = ? WHERE id = ?')
+      .bind(demoPi, saleId).run();
+    const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+    return json({ sale: normalizeMarketSaleRow(sale), status: 'in_progress' }, 201);
+  }
+
+  const procRes = await checkoutApiFetch(env, '/terminal/process-payment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: terminalMode,
+      reader_id: readerId,
+      amount_cents: totals.preTipTotalCents,
+      sale_id: saleId,
+      sale_number: saleNumber,
+      tipping_enabled: settings.tipping_enabled,
+    }),
+  });
+  if (!procRes) {
+    await env.DB.prepare("UPDATE market_sales SET payment_status = 'failed' WHERE id = ?").bind(saleId).run();
+    return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+  }
+  const procData = await procRes.json().catch(() => ({}));
+  if (!procRes.ok) {
+    await env.DB.prepare("UPDATE market_sales SET payment_status = 'failed' WHERE id = ?").bind(saleId).run();
+    return json({ error: procData.error || 'Failed to send payment to WisePOS E' }, procRes.status);
+  }
+
+  await env.DB.prepare('UPDATE market_sales SET stripe_payment_intent_id = ? WHERE id = ?')
+    .bind(procData.payment_intent_id, saleId).run();
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  return json({ sale: normalizeMarketSaleRow(sale), status: procData.reader_status || 'in_progress' }, 201);
+}
+
+async function getMarketTerminalStatus(saleId, url, env, ctx, isLocal) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return json({ error: 'Market sale not found' }, 404);
+
+  if (sale.payment_status !== 'pending') {
+    return json({ status: sale.payment_status, sale: normalizeMarketSaleRow(sale) });
+  }
+  if (sale.terminal_mode === 'demo') {
+    return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+  }
+
+  const isPocketVendor = sale.stripe_reader_id === 'pocketvendor_iphone';
+  const lookupPiId = (url?.searchParams?.get('payment_intent_id') || sale.stripe_payment_intent_id || '').trim();
+  const lookupChargeId = (url?.searchParams?.get('charge_id') || '').trim();
+
+  if (isPocketVendor) {
+    if (!lookupPiId && !lookupChargeId) {
+      // Waiting on PocketVendor app callback or Stripe webhook to report completion.
+      return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+    }
+    const qs = new URLSearchParams({ mode: 'live' });
+    if (lookupPiId) qs.set('payment_intent_id', lookupPiId);
+    if (lookupChargeId) qs.set('charge_id', lookupChargeId);
+    const res = await checkoutApiFetch(env, `/terminal/payment-status?${qs.toString()}`);
+    if (!res || !res.ok) {
+      return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+    }
+    const data = await res.json().catch(() => ({}));
+    if (data.pi_status === 'succeeded') {
+      const finalized = await finalizeMarketSalePaid(
+        env,
+        ctx,
+        saleId,
+        {
+          tipCents: data.tip_cents,
+          settledCents: data.settled_cents,
+          subMethod: data.sub_method,
+          paymentIntentId: data.payment_intent_id || lookupPiId || lookupChargeId || null,
+        },
+        isLocal
+      );
+      return json({ status: 'paid', sale: finalized.sale });
+    }
+    if (data.pi_status === 'canceled') {
+      await env.DB.prepare("UPDATE market_sales SET payment_status = 'cancelled' WHERE id = ? AND payment_status = 'pending'")
+        .bind(saleId).run();
+      const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+      return json({ status: 'cancelled', sale: normalizeMarketSaleRow(updated) });
+    }
+    return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+  }
+
+  if (!sale.stripe_payment_intent_id) {
+    return json({ status: 'failed', reader_failure_message: 'Missing PaymentIntent', sale: normalizeMarketSaleRow(sale) });
+  }
+
+  const qs = new URLSearchParams({
+    mode: sale.terminal_mode === 'test' ? 'test' : 'live',
+    payment_intent_id: sale.stripe_payment_intent_id,
+    reader_id: sale.stripe_reader_id || '',
+  });
+  const res = await checkoutApiFetch(env, `/terminal/payment-status?${qs.toString()}`);
+  if (!res || !res.ok) {
+    return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+  }
+  const data = await res.json().catch(() => ({}));
+
+  if (data.pi_status === 'succeeded') {
+    const finalized = await finalizeMarketSalePaid(
+      env,
+      ctx,
+      saleId,
+      { tipCents: data.tip_cents, settledCents: data.settled_cents, subMethod: data.sub_method },
+      isLocal
+    );
+    return json({ status: 'paid', sale: finalized.sale });
+  }
+
+  if (data.reader_action_status === 'failed' || data.pi_status === 'canceled') {
+    const nextStatus = data.pi_status === 'canceled' ? 'cancelled' : 'failed';
+    await env.DB.prepare('UPDATE market_sales SET payment_status = ? WHERE id = ? AND payment_status = ?')
+      .bind(nextStatus, saleId, 'pending').run();
+    const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+    return json({
+      status: nextStatus,
+      reader_failure_message: data.reader_failure_message || 'Card payment was not completed',
+      sale: normalizeMarketSaleRow(updated),
+    });
+  }
+
+  return json({ status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+}
+
+async function simulateMarketTap(saleId, request, env, ctx, isLocal) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return json({ error: 'Market sale not found' }, 404);
+  if (sale.payment_status !== 'pending') {
+    return json({ error: `Sale is already ${sale.payment_status}` }, 409);
+  }
+  if (sale.terminal_mode === 'live') {
+    return json({ error: 'Cannot simulate card taps in live mode' }, 400);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const tipCents = Math.max(0, Math.round(Number(body.tip_cents) || 0));
+  const decline = Boolean(body.decline);
+
+  if (sale.terminal_mode === 'demo') {
+    if (decline) {
+      await env.DB.prepare("UPDATE market_sales SET payment_status = 'failed' WHERE id = ? AND payment_status = 'pending'")
+        .bind(saleId).run();
+      const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+      return json({ status: 'failed', reader_failure_message: 'Card declined (Demo Simulator)', sale: normalizeMarketSaleRow(updated) });
+    }
+    const basePreTip = Number(sale.subtotal_cents) + Number(sale.tax_cents);
+    const subMethod = JSON.stringify({
+      type: 'card_present',
+      brand: 'visa',
+      funding: 'credit',
+      last4: '4242',
+      read_method: 'contactless_emv',
+    });
+    const finalized = await finalizeMarketSalePaid(
+      env,
+      ctx,
+      saleId,
+      { tipCents, settledCents: basePreTip + tipCents, subMethod },
+      isLocal
+    );
+    return json({ status: 'paid', sale: finalized.sale });
+  }
+
+  // Test mode: ask Stripe test_helpers endpoint to tap on the simulated WisePOS E
+  const res = await checkoutApiFetch(env, '/terminal/simulate-present', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'test',
+      reader_id: sale.stripe_reader_id,
+      amount_tip: tipCents,
+      decline,
+    }),
+  });
+  if (!res) {
+    return json({ error: 'Checkout worker service is not reachable in this environment' }, 503);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return json(data, res.status);
+  return json({ ok: true, status: 'in_progress', sale: normalizeMarketSaleRow(sale) });
+}
+
+async function cancelMarketTerminalSale(saleId, env) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return json({ error: 'Market sale not found' }, 404);
+
+  if (
+    sale.terminal_mode !== 'demo' &&
+    sale.stripe_reader_id &&
+    sale.stripe_reader_id !== 'pocketvendor_iphone'
+  ) {
+    await checkoutApiFetch(env, '/terminal/cancel-action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: sale.terminal_mode === 'test' ? 'test' : 'live',
+        reader_id: sale.stripe_reader_id,
+        payment_intent_id: sale.stripe_payment_intent_id,
+      }),
+    }).catch(() => {});
+  }
+
+  await env.DB.prepare("UPDATE market_sales SET payment_status = 'cancelled' WHERE id = ? AND payment_status = 'pending'")
+    .bind(saleId).run();
+  const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  return json({ ok: true, sale: normalizeMarketSaleRow(updated) });
+}
+
+async function voidMarketSale(saleId, request, env, actorName) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return json({ error: 'Market sale not found' }, 404);
+  if (sale.payment_status !== 'paid') {
+    return json({ error: 'Only paid sales can be voided.' }, 409);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const cleanReason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 120) : '';
+  const voidTag = `Voided${actorName ? ` by ${actorName}` : ''}${cleanReason ? `: ${cleanReason}` : ''}`;
+
+  const res = await env.DB.prepare(
+    `UPDATE market_sales
+     SET payment_status = 'voided',
+         notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' · ' || ? END
+     WHERE id = ? AND payment_status = 'paid'`
+  ).bind(voidTag, voidTag, saleId).run();
+
+  if ((res.meta?.changes || 0) !== 1) {
+    return json({ error: 'Sale was already voided or updated.' }, 409);
+  }
+
+  const normalized = normalizeMarketSaleRow(sale);
+  await restoreMarketStockForSale(env, normalized.items, {
+    saleNumber: normalized.sale_number,
+    actorName: actorName || null,
+  });
+
+  const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  return json({ ok: true, stock_restored: true, sale: normalizeMarketSaleRow(updated) });
+}
+
+async function handleMarketStripePaidWebhook(saleId, request, env, ctx, isLocal) {
+  if (!hasValidWebhookSecret(request, env)) {
+    return json({ error: 'Forbidden — invalid webhook secret' }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const result = await finalizeMarketSalePaid(
+    env,
+    ctx,
+    saleId,
+    {
+      tipCents: body.tip_cents,
+      settledCents: body.settled_cents,
+      subMethod: body.sub_method,
+      paymentIntentId: body.payment_intent_id || null,
+    },
+    isLocal
+  );
+  if (result.notFound) return json({ error: 'Not found' }, 404);
+  return json({ ok: true, sale: result.sale });
+}
+
+async function sendMarketReceiptEndpoint(saleId, request, env, isLocal) {
+  const sale = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  if (!sale) return json({ error: 'Market sale not found' }, 404);
+
+  const body = await request.json().catch(() => ({}));
+  const email = String(body.email || sale.customer_email || '').trim();
+  if (!email || !email.includes('@')) {
+    return json({ error: 'Valid customer email is required' }, 400);
+  }
+
+  const sent = await sendMarketSaleReceiptEmail(sale, email, env, isLocal);
+  if (!sent.ok) {
+    return json({ error: sent.error || 'Failed to send email receipt' }, 500);
+  }
+
+  await env.DB.prepare(
+    "UPDATE market_sales SET customer_email = ?, receipt_sent_at = datetime('now') WHERE id = ?"
+  ).bind(email, saleId).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM market_sales WHERE id = ?').bind(saleId).first();
+  return json({ ok: true, simulated: Boolean(sent.simulated), sale: normalizeMarketSaleRow(updated) });
+}
+
+async function listMarketSales(url, env) {
+  const dateParam = url.searchParams.get('date');
+  const includeTest = url.searchParams.get('include_test') === '1';
+  const fetchAll = url.searchParams.get('all') === '1';
+
+  let rows;
+  if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+    const res = await env.DB.prepare(
+      'SELECT * FROM market_sales WHERE sale_date = ? ORDER BY created_at DESC, id DESC LIMIT 500'
+    ).bind(dateParam).all();
+    rows = res.results || [];
+  } else if (fetchAll) {
+    const res = await env.DB.prepare(
+      'SELECT * FROM market_sales ORDER BY created_at DESC, id DESC LIMIT 1000'
+    ).all();
+    rows = res.results || [];
+  } else {
+    const res = await env.DB.prepare(
+      'SELECT * FROM market_sales ORDER BY created_at DESC, id DESC LIMIT 200'
+    ).all();
+    rows = res.results || [];
+  }
+
+  const normalized = rows.map(normalizeMarketSaleRow);
+  const summary = summarizeMarketDay(rows, { includeTest });
+  return json({ sales: normalized, summary });
+}
+
+async function clearMarketTestSales(env) {
+  const res = await env.DB.prepare("DELETE FROM market_sales WHERE terminal_mode IN ('demo', 'test')").run();
+  return json({ ok: true, deleted: res.meta?.changes || 0 });
+}
+
+// ─── Costing Settings & Market Day Expenses ──────────────────────────────────
+
+async function getCostingSettingsRow(env) {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO costing_settings (id) VALUES ('singleton')"
+  ).run();
+  const row = await env.DB.prepare("SELECT * FROM costing_settings WHERE id = 'singleton'").first();
+  return {
+    bakery_labor_rate_cents: Number(row?.bakery_labor_rate_cents ?? 2000),
+    print_labor_rate_cents: Number(row?.print_labor_rate_cents ?? 2000),
+    printer_hourly_rate_cents: Number(row?.printer_hourly_rate_cents ?? 150),
+    filament_cost_per_kg_cents: Number(row?.filament_cost_per_kg_cents ?? 2000),
+    card_fee_bps: Number(row?.card_fee_bps ?? 290),
+    card_fee_fixed_cents: Number(row?.card_fee_fixed_cents ?? 30),
+    target_margin_keep_pct: Number(row?.target_margin_keep_pct ?? 50),
+    target_margin_review_pct: Number(row?.target_margin_review_pct ?? 30),
+    updated_at: row?.updated_at || null,
+  };
+}
+
+async function getCostingSettings(env) {
+  const settings = await getCostingSettingsRow(env);
+  return json({ settings }, 200);
+}
+
+async function updateCostingSettings(request, env) {
+  const current = await getCostingSettingsRow(env);
+  const body = await request.json().catch(() => ({}));
+
+  const clampInt = (v, fallback, min = 0, max = 1000000) => {
+    if (v === undefined) return fallback;
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  };
+
+  const next = {
+    bakery_labor_rate_cents: clampInt(body.bakery_labor_rate_cents, current.bakery_labor_rate_cents),
+    print_labor_rate_cents: clampInt(body.print_labor_rate_cents, current.print_labor_rate_cents),
+    printer_hourly_rate_cents: clampInt(body.printer_hourly_rate_cents, current.printer_hourly_rate_cents),
+    filament_cost_per_kg_cents: clampInt(body.filament_cost_per_kg_cents, current.filament_cost_per_kg_cents),
+    card_fee_bps: clampInt(body.card_fee_bps, current.card_fee_bps, 0, 2500),
+    card_fee_fixed_cents: clampInt(body.card_fee_fixed_cents, current.card_fee_fixed_cents, 0, 5000),
+    target_margin_keep_pct: clampInt(body.target_margin_keep_pct, current.target_margin_keep_pct, 1, 95),
+    target_margin_review_pct: clampInt(body.target_margin_review_pct, current.target_margin_review_pct, 0, 90),
+  };
+
+  await env.DB.prepare(
+    `UPDATE costing_settings
+     SET bakery_labor_rate_cents = ?, print_labor_rate_cents = ?, printer_hourly_rate_cents = ?,
+         filament_cost_per_kg_cents = ?, card_fee_bps = ?, card_fee_fixed_cents = ?,
+         target_margin_keep_pct = ?, target_margin_review_pct = ?, updated_at = datetime('now')
+     WHERE id = 'singleton'`
+  ).bind(
+    next.bakery_labor_rate_cents,
+    next.print_labor_rate_cents,
+    next.printer_hourly_rate_cents,
+    next.filament_cost_per_kg_cents,
+    next.card_fee_bps,
+    next.card_fee_fixed_cents,
+    next.target_margin_keep_pct,
+    next.target_margin_review_pct,
+  ).run();
+
+  const updated = await getCostingSettingsRow(env);
+  return json({ ok: true, settings: updated }, 200);
+}
+
+async function listMarketExpenses(url, env) {
+  const dateParam = url.searchParams.get('date');
+  if (dateParam) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      return json({ error: 'Invalid date format (YYYY-MM-DD expected)' }, 400);
+    }
+    const row = await env.DB.prepare('SELECT * FROM market_day_expenses WHERE sale_date = ?').bind(dateParam).first();
+    return json({ expense: row || null }, 200);
+  }
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM market_day_expenses ORDER BY sale_date DESC LIMIT 200'
+  ).all();
+  return json({ expenses: results || [] }, 200);
+}
+
+async function upsertMarketExpense(saleDate, request, env) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) {
+    return json({ error: 'Invalid date format (YYYY-MM-DD expected)' }, 400);
+  }
+  const body = await request.json().catch(() => ({}));
+  const cleanCents = (v) => Math.max(0, Math.round(Number(v) || 0));
+  const boothFeeCents = cleanCents(body.booth_fee_cents);
+  const travelCostCents = cleanCents(body.travel_cost_cents);
+  const bakeryWasteCents = cleanCents(body.bakery_waste_cents);
+  const otherExpenseCents = cleanCents(body.other_expense_cents);
+  const notes = body.notes != null && String(body.notes).trim() ? String(body.notes).trim() : null;
+
+  await env.DB.prepare(
+    `INSERT INTO market_day_expenses
+      (sale_date, booth_fee_cents, travel_cost_cents, bakery_waste_cents, other_expense_cents, notes, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(sale_date) DO UPDATE SET
+       booth_fee_cents = excluded.booth_fee_cents,
+       travel_cost_cents = excluded.travel_cost_cents,
+       bakery_waste_cents = excluded.bakery_waste_cents,
+       other_expense_cents = excluded.other_expense_cents,
+       notes = excluded.notes,
+       updated_at = datetime('now')`
+  ).bind(saleDate, boothFeeCents, travelCostCents, bakeryWasteCents, otherExpenseCents, notes).run();
+
+  const saved = await env.DB.prepare('SELECT * FROM market_day_expenses WHERE sale_date = ?').bind(saleDate).first();
+  return json({ ok: true, expense: saved }, 200);
+}
+
+// ─── Coqui Prints Storefront & Custom Print Requests ─────────────────────────
+async function listPublicPrints(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, department, price_cents, emoji, image_url, stock_qty, display_order,
+            bundle_items_json, show_online, print_category, public_description, public_description_es
+     FROM market_items
+     WHERE active = 1 AND department = '3d_prints'
+     ORDER BY display_order ASC, created_at ASC`
+  ).all();
+
+  const rows = results || [];
+  const allById = new Map(rows.map((r) => [r.id, r]));
+  const items = rows
+    .filter((r) => Boolean(Number(r.show_online)))
+    .map((r) => normalizePublicPrintItem(r, allById))
+    .filter(Boolean);
+
+  const categories = Array.from(new Set(items.map((i) => i.category).filter(Boolean)));
+  return json({ items, categories }, 200);
+}
+
+async function uploadPrintRequestImage(request, env) {
+  try {
+    const form = await request.formData();
+    const file = form.get('file');
+    if (!file || typeof file === 'string') {
+      return json({ error: 'No file provided' }, 400);
+    }
+    if (!ALLOWED_IMG.includes(file.type)) {
+      return json({ error: 'Only JPG, PNG, or WEBP images allowed' }, 400);
+    }
+    if (file.size > MAX_IMG_BYTES) {
+      return json({ error: 'Image must be 5MB or smaller' }, 400);
+    }
+    const ext = (file.type.split('/')[1] || 'bin').replace('jpeg', 'jpg');
+    const key = `prints-requests/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    await env.IMAGES_BUCKET.put(key, file.stream(), {
+      httpMetadata: { contentType: file.type },
+    });
+    const url = `https://pub-${env.R2_PUBLIC_ID || '71c703c51efd43de8dde4439bd02a8af'}.r2.dev/${key}`;
+    return json({ url }, 200);
+  } catch (e) {
+    return json({ error: String(e) }, 500);
+  }
+}
+
+async function createPrintRequest(request, env, ctx) {
+  const body = await request.json().catch(() => null);
+  const parsed = validatePrintRequestPayload(body);
+  if (!parsed.ok) {
+    return json({ error: parsed.error }, 400);
+  }
+  const d = parsed.data;
+  const selectedJson = d.selected_items.length ? JSON.stringify(d.selected_items) : null;
+
+  const result = await env.DB.prepare(
+    `INSERT INTO print_requests
+      (request_type, customer_name, email, phone, language, selected_items_json,
+       custom_description, color_preferences, quantity, fulfillment, desired_date,
+       budget, reference_image_url, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new')`
+  ).bind(
+    d.request_type,
+    d.customer_name,
+    d.email,
+    d.phone,
+    d.language,
+    selectedJson,
+    d.custom_description,
+    d.color_preferences,
+    d.quantity,
+    d.fulfillment,
+    d.desired_date,
+    d.budget,
+    d.reference_image_url,
+  ).run();
+
+  const requestId = result.meta.last_row_id;
+  ctx.waitUntil(notifyPrintRequestCreated(env, d, requestId));
+  ctx.waitUntil(sendPrintRequestAckEmail(env, d, requestId));
+
+  return json({ ok: true, id: requestId }, 201);
+}
+
+async function listPrintRequests(env, url) {
+  const statusFilter = url.searchParams.get('status');
+  const hasFilter = statusFilter && ALLOWED_PRINT_REQUEST_STATUSES.includes(statusFilter);
+  const sql = hasFilter
+    ? 'SELECT * FROM print_requests WHERE status = ? ORDER BY created_at DESC, id DESC LIMIT 250'
+    : 'SELECT * FROM print_requests ORDER BY created_at DESC, id DESC LIMIT 250';
+  const stmt = hasFilter ? env.DB.prepare(sql).bind(statusFilter) : env.DB.prepare(sql);
+  const [{ results }, countRow] = await Promise.all([
+    stmt.all(),
+    env.DB.prepare("SELECT COUNT(*) AS cnt FROM print_requests WHERE status = 'new'").first(),
+  ]);
+  return json({
+    requests: (results || []).map(normalizePrintRequestRow),
+    new_count: Number(countRow?.cnt) || 0,
+  }, 200);
+}
+
+async function updatePrintRequest(id, request, env) {
+  const existing = await env.DB.prepare('SELECT * FROM print_requests WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Print request not found' }, 404);
+
+  const body = await request.json().catch(() => ({}));
+  const status = body.status !== undefined ? String(body.status).trim() : existing.status;
+  if (!ALLOWED_PRINT_REQUEST_STATUSES.includes(status)) {
+    return json({ error: 'Invalid status' }, 400);
+  }
+
+  let quotedPriceCents = existing.quoted_price_cents ?? null;
+  if (body.quoted_price_cents !== undefined) {
+    if (body.quoted_price_cents === null || body.quoted_price_cents === '') {
+      quotedPriceCents = null;
+    } else {
+      const n = Number(body.quoted_price_cents);
+      if (!Number.isInteger(n) || n < 0) {
+        return json({ error: 'quoted_price_cents must be a non-negative integer or null' }, 400);
+      }
+      quotedPriceCents = n;
+    }
+  }
+
+  const adminNotes = body.admin_notes !== undefined
+    ? (body.admin_notes ? String(body.admin_notes).trim().slice(0, 2000) || null : null)
+    : (existing.admin_notes || null);
+
+  await env.DB.prepare(
+    `UPDATE print_requests
+     SET status = ?, quoted_price_cents = ?, admin_notes = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).bind(status, quotedPriceCents, adminNotes, id).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM print_requests WHERE id = ?').bind(id).first();
+  return json({ request: normalizePrintRequestRow(updated) }, 200);
+}
+
+async function deletePrintRequest(id, env) {
+  const r = await env.DB.prepare('DELETE FROM print_requests WHERE id = ?').bind(id).run();
+  if (!r.meta?.changes) return json({ error: 'Print request not found' }, 404);
+  return json({ ok: true }, 200);
+}
+
+async function notifyPrintRequestCreated(env, data, id) {
+  const typeLabel = data.request_type === 'cake_topper'
+    ? 'Cake Topper'
+    : data.request_type === 'catalog'
+      ? 'Catalog Inquiry'
+      : 'Custom 3D Print';
+  const itemsText = (data.selected_items || [])
+    .map((it) => `${it.qty}× ${it.name}`)
+    .join(', ');
+
+  const msg = [
+    `🐸 Coqui Prints Request #${id} (${typeLabel})`,
+    `👤 ${data.customer_name}`,
+    `📧 ${data.email}` + (data.phone ? ` · ${data.phone}` : ''),
+    itemsText ? `🛒 ${itemsText}` : '',
+    data.color_preferences ? `🎨 Colors: ${data.color_preferences}` : '',
+    `📦 ${data.fulfillment} · Qty ${data.quantity}`,
+    data.desired_date ? `📅 Needed by: ${data.desired_date}` : '',
+    data.custom_description ? `💬 "${data.custom_description.slice(0, 140)}"` : '',
+  ].filter(Boolean).join('\n');
+
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+    notifyTelegram(env, msg);
+  }
+  if (env.EMAIL_RECIPIENT && env.RESEND_API_KEY) {
+    const html = `<div style="font-family: sans-serif; max-width: 520px; padding: 16px; color: #243B30;">
+  <h2 style="color: #1E4636; margin: 0 0 12px;">🐸 New Coqui Prints Request #${id}</h2>
+  <table style="width: 100%; border-collapse: collapse;">
+    <tr><td style="padding: 6px 0; color: #4D635A;"><strong>Type</strong></td><td style="padding: 6px 0;">${escapeHtml(typeLabel)}</td></tr>
+    <tr><td style="padding: 6px 0; color: #4D635A;"><strong>Customer</strong></td><td style="padding: 6px 0;">${escapeHtml(data.customer_name)}</td></tr>
+    <tr><td style="padding: 6px 0; color: #4D635A;"><strong>Email</strong></td><td style="padding: 6px 0;">${escapeHtml(data.email)}</td></tr>
+    ${data.phone ? `<tr><td style="padding: 6px 0; color: #4D635A;"><strong>Phone</strong></td><td style="padding: 6px 0;">${escapeHtml(data.phone)}</td></tr>` : ''}
+    ${itemsText ? `<tr><td style="padding: 6px 0; color: #4D635A;"><strong>Catalog Items</strong></td><td style="padding: 6px 0;">${escapeHtml(itemsText)}</td></tr>` : ''}
+    ${data.color_preferences ? `<tr><td style="padding: 6px 0; color: #4D635A;"><strong>Colors</strong></td><td style="padding: 6px 0;">${escapeHtml(data.color_preferences)}</td></tr>` : ''}
+    <tr><td style="padding: 6px 0; color: #4D635A;"><strong>Quantity / Fulfillment</strong></td><td style="padding: 6px 0;">${escapeHtml(String(data.quantity))} · ${escapeHtml(data.fulfillment)}</td></tr>
+    ${data.desired_date ? `<tr><td style="padding: 6px 0; color: #4D635A;"><strong>Desired Date</strong></td><td style="padding: 6px 0;">${escapeHtml(data.desired_date)}</td></tr>` : ''}
+    ${data.budget ? `<tr><td style="padding: 6px 0; color: #4D635A;"><strong>Budget</strong></td><td style="padding: 6px 0;">${escapeHtml(data.budget)}</td></tr>` : ''}
+    ${data.custom_description ? `<tr><td style="padding: 6px 0; color: #4D635A; vertical-align: top;"><strong>Notes</strong></td><td style="padding: 6px 0;">${escapeHtml(data.custom_description)}</td></tr>` : ''}
+  </table>
+  ${data.reference_image_url ? `<p style="margin-top: 12px;"><a href="${escapeHtml(data.reference_image_url)}" style="color: #1E4636;">View Reference Image →</a></p>` : ''}
+  <p style="color: #8a8078; font-size: 12px; margin-top: 16px;">Coqui Prints · Part of the Muy Rico Family</p>
+</div>`;
+    const emails = String(env.EMAIL_RECIPIENT).split(',').map((e) => e.trim()).filter(Boolean);
+    await Promise.all(emails.map((email) =>
+      fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + env.RESEND_API_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: env.EMAIL_FROM || 'orders@muy-rico.com',
+          to: email,
+          subject: `🐸 New Coqui Prints Request #${id} from ${data.customer_name}`,
+          html,
+        }),
+      }).catch((e) => console.error('Resend print request notify failed:', e))
+    ));
+  }
+}
+
+async function sendPrintRequestAckEmail(env, data, id) {
+  if (!env.RESEND_API_KEY || !data.email) return;
+  const isEs = data.language === 'es';
+  const subject = isEs
+    ? `🐸 Recibimos tu solicitud de Coqui Prints #${id}`
+    : `🐸 We received your Coqui Prints request #${id}`;
+  const itemsList = (data.selected_items || [])
+    .map((it) => `<li>${escapeHtml(String(it.qty))}× ${escapeHtml(it.name)}</li>`)
+    .join('');
+
+  const html = `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 520px; margin: 0 auto; background: #FAF6EC; padding: 24px; border-radius: 16px; color: #243B30;">
+  <p style="font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #43685A; margin: 0 0 8px;">Coqui Prints · ${isEs ? 'Parte de la Familia Muy Rico' : 'Part of the Muy Rico Family'}</p>
+  <h2 style="color: #1E4636; margin: 0 0 12px;">${isEs ? `¡Gracias, ${escapeHtml(data.customer_name)}!` : `Thanks, ${escapeHtml(data.customer_name)}!`}</h2>
+  <p style="line-height: 1.6; margin: 0 0 14px;">
+    ${isEs
+      ? `Recibimos tu solicitud <strong>#${id}</strong>. Revisaremos los colores, el tiempo de impresión y te confirmaremos tu cotización final (más 6% de impuesto de ventas de Michigan) antes de empezar a imprimir.`
+      : `We received your request <strong>#${id}</strong>. We'll review your colors, print time, and send your final quote (plus 6% Michigan sales tax) before we start printing.`}
+  </p>
+  ${itemsList ? `<p style="margin: 0 0 6px; font-weight: 600;">${isEs ? 'Artículos seleccionados:' : 'Selected items:'}</p><ul style="margin: 0 0 12px; padding-left: 18px;">${itemsList}</ul>` : ''}
+  ${data.color_preferences ? `<p style="margin: 0 0 6px;"><strong>${isEs ? 'Colores:' : 'Colors:'}</strong> ${escapeHtml(data.color_preferences)}</p>` : ''}
+  ${data.custom_description ? `<p style="margin: 0 0 12px;"><strong>${isEs ? 'Detalles:' : 'Details:'}</strong> ${escapeHtml(data.custom_description)}</p>` : ''}
+  <p style="font-size: 12px; color: #4D635A; border-top: 1px solid rgba(30,70,54,0.16); padding-top: 12px; margin-top: 16px;">
+    Coqui Prints &amp; Muy Rico · Holland, MI · <a href="https://muy-rico.com/coqui-prints.html" style="color: #1E4636;">muy-rico.com/coqui-prints.html</a>
+  </p>
+</div>`;
+
+  await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + env.RESEND_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: env.EMAIL_FROM || 'orders@muy-rico.com',
+      to: data.email,
+      subject,
+      html,
+    }),
+  }).catch((e) => console.error('Resend print request ack failed:', e));
+}
+
+// ─── Weekly Sale & Rotating Drop Handlers ────────────────────────────────────
+
+async function expireWeeklyDropHolds(env, nowIso = new Date().toISOString()) {
+  await env.DB.prepare(
+    "UPDATE weekly_drop_reservations SET status = 'expired' WHERE status = 'held' AND expires_at <= ?"
+  ).bind(nowIso).run();
+}
+
+async function getStorefrontOrderingMode(env) {
+  const row = await env.DB.prepare(
+    "SELECT value_en FROM site_content WHERE key = 'storefront_ordering_mode'"
+  ).first();
+  const val = String(row?.value_en || 'weekly_only').trim();
+  return ALLOWED_STOREFRONT_MODES.includes(val) ? val : 'weekly_only';
+}
+
+async function loadWeeklyDropDetails(env, dropRow, nowIso) {
+  if (!dropRow) return null;
+  const [{ results: items }, { results: reservations }] = await Promise.all([
+    env.DB.prepare(
+      'SELECT * FROM weekly_drop_items WHERE drop_id = ? ORDER BY sort_order ASC, id ASC'
+    ).bind(dropRow.id).all(),
+    env.DB.prepare(
+      "SELECT * FROM weekly_drop_reservations WHERE drop_id = ? AND status IN ('paid', 'held')"
+    ).bind(dropRow.id).all(),
+  ]);
+  const availability = computeDropAvailability(dropRow, items || [], reservations || [], nowIso);
+  return { items: items || [], availability };
+}
+
+async function getCurrentWeeklyDrop(env, url = null) {
+  const nowIso = new Date().toISOString();
+  await expireWeeklyDropHolds(env, nowIso);
+  const storefrontMode = await getStorefrontOrderingMode(env);
+  const requestedId = (url?.searchParams?.get('drop') || url?.searchParams?.get('sale') || '').trim();
+
+  const { results: activeRows } = await env.DB.prepare(
+    "SELECT * FROM weekly_drops WHERE status = 'active' ORDER BY pickup_date ASC, closes_at ASC, created_at DESC"
+  ).all();
+
+  const activePublicDrops = await Promise.all(
+    (activeRows || []).map(async (row) => {
+      const details = await loadWeeklyDropDetails(env, row, nowIso);
+      return serializePublicDrop(row, details.availability, nowIso);
+    })
+  );
+
+  let requestedPublicDrop = requestedId
+    ? activePublicDrops.find((d) => d.id === requestedId) || null
+    : null;
+
+  if (requestedId && !requestedPublicDrop) {
+    const reqRow = await env.DB.prepare(
+      "SELECT * FROM weekly_drops WHERE id = ? AND status IN ('active', 'closed')"
+    ).bind(requestedId).first();
+    if (reqRow) {
+      const details = await loadWeeklyDropDetails(env, reqRow, nowIso);
+      requestedPublicDrop = serializePublicDrop(reqRow, details.availability, nowIso);
+    }
+  }
+
+  let fallbackClosedDrop = null;
+  if (activePublicDrops.length === 0 && !requestedPublicDrop) {
+    const closedRow = await env.DB.prepare(
+      "SELECT * FROM weekly_drops WHERE status = 'closed' ORDER BY pickup_date DESC, updated_at DESC LIMIT 1"
+    ).first();
+    if (closedRow) {
+      const details = await loadWeeklyDropDetails(env, closedRow, nowIso);
+      fallbackClosedDrop = serializePublicDrop(closedRow, details.availability, nowIso);
+    }
+  }
+
+  const { drop, active_drops } = selectPublicWeeklyDrops(
+    activePublicDrops,
+    requestedPublicDrop,
+    fallbackClosedDrop
+  );
+
+  return json({ storefront_mode: storefrontMode, drop, active_drops }, 200);
+}
+
+async function createWeeklyDropOrder(request, env, actor) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const nowIso = new Date().toISOString();
+  await expireWeeklyDropHolds(env, nowIso);
+
+  const dropRow = body.drop_id
+    ? await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(String(body.drop_id).trim()).first()
+    : await env.DB.prepare("SELECT * FROM weekly_drops WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1").first();
+
+  if (!dropRow) {
+    return json({ error: 'No active weekly drop found' }, 404);
+  }
+
+  const details = await loadWeeklyDropDetails(env, dropRow, nowIso);
+  const check = validateAndPriceWeeklyOrder(body, dropRow, details.items, details.availability, nowIso);
+  if (!check.ok) {
+    return json({ error: check.error }, check.status || 400);
+  }
+
+  const orderData = check.order;
+  const emailNorm = normalizeEmail(orderData.email);
+  let effectiveCustomerId = null;
+
+  if (emailNorm) {
+    const { results: existingCustomers } = await env.DB.prepare(
+      'SELECT id FROM customers WHERE active = 1 AND email_normalized = ?'
+    ).bind(emailNorm).all();
+    if (existingCustomers.length > 0) {
+      effectiveCustomerId = existingCustomers[0].id;
+    } else {
+      const custId = 'cust_web_' + Math.random().toString(36).slice(2, 9);
+      const phoneNorm = normalizePhone(orderData.phone);
+      await env.DB.prepare(`
+        INSERT INTO customers (id, name, phone, email, email_normalized, phone_normalized, created_at, active)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now'), 1)
+      `).bind(
+        custId,
+        orderData.customer_name,
+        orderData.phone,
+        orderData.email,
+        emailNorm,
+        phoneNorm,
+      ).run();
+      effectiveCustomerId = custId;
+    }
+  }
+
+  const insertResult = await env.DB.prepare(`
+    INSERT INTO orders
+      (customer_name, customer_id, phone, email, pickup_date, pickup_time,
+       items_json, total_cents, subtotal_cents, discount_cents,
+       payment_method, payment_status, status, notes, created_by, source, language,
+       weekly_drop_id, fulfillment_type, fulfillment_slot_id, fulfillment_label,
+       delivery_address, delivery_zip, delivery_zone_name, delivery_fee_cents)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'unpaid', 'awaiting_payment', ?, ?, 'website', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    orderData.customer_name,
+    effectiveCustomerId,
+    orderData.phone,
+    orderData.email,
+    orderData.pickup_date,
+    orderData.pickup_time,
+    orderData.items_json,
+    orderData.total_cents,
+    orderData.subtotal_cents,
+    orderData.payment_method,
+    orderData.notes,
+    actor || 'website',
+    orderData.language,
+    orderData.weekly_drop_id,
+    orderData.fulfillment_type,
+    orderData.fulfillment_slot_id,
+    orderData.fulfillment_label,
+    orderData.delivery_address,
+    orderData.delivery_zip,
+    orderData.delivery_zone_name,
+    orderData.delivery_fee_cents,
+  ).run();
+
+  const orderId = insertResult.meta.last_row_id;
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+  const stmts = [
+    env.DB.prepare("INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, 'order:created')")
+      .bind(orderId, actor || 'website'),
+    ...check.reservations.map((res) =>
+      env.DB.prepare(`
+        INSERT INTO weekly_drop_reservations
+          (drop_id, order_id, item_id, qty, fulfillment_type, fulfillment_slot_id, status, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'held', ?)
+      `).bind(
+        orderData.weekly_drop_id,
+        orderId,
+        res.item_id,
+        res.qty,
+        orderData.fulfillment_type,
+        orderData.fulfillment_slot_id,
+        expiresAt,
+      )
+    ),
+  ];
+  await env.DB.batch(stmts);
+
+  if (body.marketing_opt_in === true) {
+    try {
+      await upsertWeeklyDropSubscriber(env, {
+        email: orderData.email,
+        name: orderData.customer_name,
+        phone: null,
+        voteItem: null,
+        dropId: orderData.weekly_drop_id,
+        language: orderData.language,
+      });
+    } catch {}
+  }
+
+  return json({
+    ok: true,
+    id: orderId,
+    subtotal_cents: orderData.subtotal_cents,
+    delivery_fee_cents: orderData.delivery_fee_cents,
+    total_cents: orderData.total_cents,
+    fulfillment_label: orderData.fulfillment_label,
+    expires_at: expiresAt,
+  }, 201);
+}
+
+async function upsertWeeklyDropSubscriber(env, { email, name = null, phone = null, voteItem = null, dropId = null, language = 'en' }) {
+  const cleanEmail = String(email || '').trim();
+  const emailNorm = normalizeEmail(cleanEmail);
+  if (!emailNorm || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, error: 'Please enter a valid email address' };
+  }
+  const cleanName = name ? String(name).trim().slice(0, 120) : null;
+  const cleanPhone = phone ? String(phone).trim().slice(0, 40) : null;
+  const cleanVote = voteItem ? String(voteItem).trim().slice(0, 140) : null;
+  const cleanDropId = dropId ? String(dropId).trim().slice(0, 80) : null;
+  const cleanLang = ['en', 'es'].includes(String(language)) ? String(language) : 'en';
+
+  const existing = await env.DB.prepare(
+    'SELECT id FROM weekly_drop_subscribers WHERE email_normalized = ? ORDER BY id DESC LIMIT 1'
+  ).bind(emailNorm).first();
+
+  if (existing?.id) {
+    await env.DB.prepare(`
+      UPDATE weekly_drop_subscribers
+      SET email = ?,
+          name = COALESCE(?, name),
+          phone = COALESCE(?, phone),
+          vote_item = COALESCE(?, vote_item),
+          drop_id = COALESCE(?, drop_id),
+          language = ?
+      WHERE id = ?
+    `).bind(cleanEmail, cleanName, cleanPhone, cleanVote, cleanDropId, cleanLang, existing.id).run();
+  } else {
+    await env.DB.prepare(`
+      INSERT INTO weekly_drop_subscribers (email, email_normalized, name, phone, vote_item, drop_id, language)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(cleanEmail, emailNorm, cleanName, cleanPhone, cleanVote, cleanDropId, cleanLang).run();
+  }
+  return { ok: true };
+}
+
+async function subscribeWeeklyDrop(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  const result = await upsertWeeklyDropSubscriber(env, {
+    email: body.email,
+    name: body.name,
+    phone: body.phone,
+    voteItem: body.vote_item,
+    dropId: body.drop_id,
+    language: body.language,
+  });
+  if (!result.ok) return json({ error: result.error }, 400);
+  return json({ ok: true }, 201);
+}
+
+async function listWeeklyDrops(env) {
+  const nowIso = new Date().toISOString();
+  await expireWeeklyDropHolds(env, nowIso);
+
+  const [storefrontMode, { results: dropRows }, { results: itemRows }, { results: resRows }, subRow] = await Promise.all([
+    getStorefrontOrderingMode(env),
+    env.DB.prepare(`
+      SELECT * FROM weekly_drops
+      ORDER BY
+        CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 WHEN 'closed' THEN 2 ELSE 3 END ASC,
+        pickup_date ASC,
+        created_at DESC
+      LIMIT 30
+    `).all(),
+    env.DB.prepare('SELECT * FROM weekly_drop_items ORDER BY sort_order ASC, id ASC').all(),
+    env.DB.prepare("SELECT * FROM weekly_drop_reservations WHERE status IN ('paid', 'held')").all(),
+    env.DB.prepare('SELECT COUNT(*) AS count FROM weekly_drop_subscribers').first(),
+  ]);
+
+  const itemsByDrop = new Map();
+  for (const it of itemRows || []) {
+    if (!itemsByDrop.has(it.drop_id)) itemsByDrop.set(it.drop_id, []);
+    itemsByDrop.get(it.drop_id).push(it);
+  }
+
+  const resByDrop = new Map();
+  for (const r of resRows || []) {
+    if (!resByDrop.has(r.drop_id)) resByDrop.set(r.drop_id, []);
+    resByDrop.get(r.drop_id).push(r);
+  }
+
+  const drops = (dropRows || []).map((row) => {
+    const availability = computeDropAvailability(
+      row,
+      itemsByDrop.get(row.id) || [],
+      resByDrop.get(row.id) || [],
+      nowIso
+    );
+    return serializeAdminDrop(row, availability, nowIso);
+  });
+
+  return json({
+    storefront_mode: storefrontMode,
+    subscriber_count: Number(subRow?.count) || 0,
+    drops,
+  }, 200);
+}
+
+async function saveWeeklyDropItems(env, dropId, items) {
+  if (!Array.isArray(items)) return;
+  const stmts = [
+    env.DB.prepare('DELETE FROM weekly_drop_items WHERE drop_id = ?').bind(dropId),
+    ...items.map((it) =>
+      env.DB.prepare(`
+        INSERT INTO weekly_drop_items
+          (id, drop_id, product_id, name_en, name_es, description_en, description_es,
+           price_cents, unit_label_en, unit_label_es, image_url, max_qty, max_per_order, sort_order,
+           material_cost_cents, packaging_cost_cents, label_cost_cents, overhead_cost_cents,
+           labor_minutes, batch_yield, item_type, box_size, flavors_json, packs_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        it.id,
+        dropId,
+        it.product_id,
+        it.name_en,
+        it.name_es,
+        it.description_en,
+        it.description_es,
+        it.price_cents,
+        it.unit_label_en,
+        it.unit_label_es,
+        it.image_url,
+        it.max_qty,
+        it.max_per_order,
+        it.sort_order,
+        it.material_cost_cents,
+        it.packaging_cost_cents,
+        it.label_cost_cents,
+        it.overhead_cost_cents,
+        it.labor_minutes,
+        it.batch_yield,
+        it.item_type,
+        it.box_size,
+        it.flavors_json,
+        it.packs_json,
+      )
+    ),
+  ];
+  await env.DB.batch(stmts);
+}
+
+async function createWeeklyDrop(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const norm = normalizeDropPayload(body, null);
+  if (!norm.ok) return json({ error: norm.error }, 400);
+  const { drop, items } = norm;
+
+  await env.DB.prepare(`
+    INSERT INTO weekly_drops
+      (id, title_en, title_es, subtitle_en, subtitle_es, status, theme, opens_at, closes_at, pickup_date,
+       pickup_address_hint, pickup_address_full, pickup_slots_json,
+       delivery_enabled, delivery_window, delivery_max_orders, delivery_zones_json,
+       meetup_enabled, meetup_label, meetup_location, meetup_window,
+       meetup_fee_cents, meetup_min_order_cents, meetup_max_orders, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+  `).bind(
+    drop.id,
+    drop.title_en,
+    drop.title_es,
+    drop.subtitle_en,
+    drop.subtitle_es,
+    drop.status,
+    drop.theme,
+    drop.opens_at,
+    drop.closes_at,
+    drop.pickup_date,
+    drop.pickup_address_hint,
+    drop.pickup_address_full,
+    drop.pickup_slots_json,
+    drop.delivery_enabled ? 1 : 0,
+    drop.delivery_window,
+    drop.delivery_max_orders,
+    drop.delivery_zones_json,
+    drop.meetup_enabled ? 1 : 0,
+    drop.meetup_label,
+    drop.meetup_location,
+    drop.meetup_window,
+    drop.meetup_fee_cents,
+    drop.meetup_min_order_cents,
+    drop.meetup_max_orders,
+  ).run();
+
+  if (items) await saveWeeklyDropItems(env, drop.id, items);
+
+  const nowIso = new Date().toISOString();
+  const createdRow = await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(drop.id).first();
+  const details = await loadWeeklyDropDetails(env, createdRow, nowIso);
+  return json({ drop: serializeAdminDrop(createdRow, details.availability, nowIso) }, 201);
+}
+
+async function updateWeeklyDrop(id, request, env) {
+  const existing = await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Weekly drop not found' }, 404);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const norm = normalizeDropPayload(body, existing);
+  if (!norm.ok) return json({ error: norm.error }, 400);
+  const { drop, items } = norm;
+
+  await env.DB.prepare(`
+    UPDATE weekly_drops SET
+      title_en = ?, title_es = ?, subtitle_en = ?, subtitle_es = ?,
+      status = ?, theme = ?, opens_at = ?, closes_at = ?, pickup_date = ?,
+      pickup_address_hint = ?, pickup_address_full = ?, pickup_slots_json = ?,
+      delivery_enabled = ?, delivery_window = ?, delivery_max_orders = ?, delivery_zones_json = ?,
+      meetup_enabled = ?, meetup_label = ?, meetup_location = ?, meetup_window = ?,
+      meetup_fee_cents = ?, meetup_min_order_cents = ?, meetup_max_orders = ?,
+      updated_at = datetime('now')
+    WHERE id = ?
+  `).bind(
+    drop.title_en,
+    drop.title_es,
+    drop.subtitle_en,
+    drop.subtitle_es,
+    drop.status,
+    drop.theme,
+    drop.opens_at,
+    drop.closes_at,
+    drop.pickup_date,
+    drop.pickup_address_hint,
+    drop.pickup_address_full,
+    drop.pickup_slots_json,
+    drop.delivery_enabled ? 1 : 0,
+    drop.delivery_window,
+    drop.delivery_max_orders,
+    drop.delivery_zones_json,
+    drop.meetup_enabled ? 1 : 0,
+    drop.meetup_label,
+    drop.meetup_location,
+    drop.meetup_window,
+    drop.meetup_fee_cents,
+    drop.meetup_min_order_cents,
+    drop.meetup_max_orders,
+    id,
+  ).run();
+
+  if (items !== null) await saveWeeklyDropItems(env, id, items);
+
+  const nowIso = new Date().toISOString();
+  const updatedRow = await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(id).first();
+  const details = await loadWeeklyDropDetails(env, updatedRow, nowIso);
+  return json({ drop: serializeAdminDrop(updatedRow, details.availability, nowIso) }, 200);
+}
+
+async function deleteWeeklyDrop(id, env) {
+  const existing = await env.DB.prepare('SELECT * FROM weekly_drops WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Weekly drop not found' }, 404);
+
+  const orderCount = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM orders WHERE weekly_drop_id = ? AND status != 'awaiting_payment'"
+  ).bind(id).first();
+
+  if ((Number(orderCount?.count) || 0) > 0) {
+    await env.DB.prepare("UPDATE weekly_drops SET status = 'archived', updated_at = datetime('now') WHERE id = ?").bind(id).run();
+    return json({ ok: true, archived: true }, 200);
+  }
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM weekly_drop_events WHERE drop_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM weekly_drop_reservations WHERE drop_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM weekly_drop_items WHERE drop_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM weekly_drops WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true }, 200);
+}
+
+async function listWeeklyDropOrders(dropId, env) {
+  const { results } = await env.DB.prepare(`
+    SELECT o.*, COALESCE(NULLIF(TRIM(o.email), ''), NULLIF(TRIM(c.email), '')) AS email
+    FROM orders o
+    LEFT JOIN customers c ON c.id = o.customer_id
+    WHERE o.weekly_drop_id = ? AND o.status != 'awaiting_payment'
+    ORDER BY
+      CASE o.fulfillment_type WHEN 'pickup' THEN 1 WHEN 'meetup' THEN 2 WHEN 'delivery' THEN 3 ELSE 4 END ASC,
+      o.fulfillment_slot_id ASC,
+      o.delivery_zip ASC,
+      o.created_at ASC
+  `).bind(dropId).all();
+  return json({ orders: results || [] }, 200);
+}
+
+async function trackWeeklyDropEvent(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const userAgent = request.headers.get('User-Agent') || '';
+  const check = sanitizeWeeklyAnalyticsEvent(body, userAgent);
+  if (check.bot) {
+    return json({ ok: true, ignored: true }, 200);
+  }
+  if (!check.ok) {
+    return json({ error: check.error }, 400);
+  }
+
+  const ev = check.event;
+  await env.DB.prepare(`
+    INSERT INTO weekly_drop_events
+      (drop_id, visitor_id, event_type, source, device, language, item_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    ev.drop_id,
+    ev.visitor_id,
+    ev.event_type,
+    ev.source,
+    ev.device,
+    ev.language,
+    ev.item_id,
+  ).run();
+
+  return json({ ok: true }, 200);
+}
+
+async function getWeeklyDropAnalytics(dropId, env) {
+  const [{ results: events }, { results: paidOrders }] = await Promise.all([
+    env.DB.prepare(
+      'SELECT visitor_id, event_type, source, device, language, item_id, created_at FROM weekly_drop_events WHERE drop_id = ? ORDER BY id DESC LIMIT 10000'
+    ).bind(dropId).all(),
+    env.DB.prepare(
+      "SELECT id, notes, total_cents, payment_status, status, created_at FROM orders WHERE weekly_drop_id = ? AND payment_status = 'paid' AND status != 'cancelled'"
+    ).bind(dropId).all(),
+  ]);
+
+  return json({ analytics: summarizeWeeklyDropAnalytics(events || [], paidOrders || []) }, 200);
+}
+
+async function listWeeklyDropSubscribers(env) {
+  const { results } = await env.DB.prepare(
+    'SELECT * FROM weekly_drop_subscribers ORDER BY created_at DESC, id DESC LIMIT 200'
+  ).all();
+  return json({ subscribers: results || [] }, 200);
+}
+
+async function updateStorefrontMode(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  const mode = String(body.mode || '').trim();
+  if (!ALLOWED_STOREFRONT_MODES.includes(mode)) {
+    return json({ error: `Invalid mode. Must be one of: ${ALLOWED_STOREFRONT_MODES.join(', ')}` }, 400);
+  }
+  await env.DB.prepare(`
+    INSERT INTO site_content (key, value_en, value_es, updated_at)
+    VALUES ('storefront_ordering_mode', ?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET
+      value_en = excluded.value_en,
+      value_es = excluded.value_es,
+      updated_at = datetime('now')
+  `).bind(mode, mode).run();
+  return json({ ok: true, mode }, 200);
+}
+
+// ─── AI Chat Concierge & Customer Support Messages (@muy-rico.com) ──────────
+
+function mapSupportMessageRow(row) {
+  let messages = [];
+  try {
+    const parsed = JSON.parse(row.messages_json || '[]');
+    if (Array.isArray(parsed)) messages = parsed;
+  } catch {
+    messages = [];
+  }
+  return {
+    id: Number(row.id),
+    quote_id: row.quote_id != null ? Number(row.quote_id) : null,
+    customer_name: row.customer_name,
+    customer_email: row.customer_email,
+    customer_phone: row.customer_phone || null,
+    topic: row.topic || 'general',
+    page_path: row.page_path || '/',
+    language: row.language === 'es' ? 'es' : 'en',
+    status: row.status || 'new',
+    messages,
+    last_reply_from: row.last_reply_from || null,
+    last_replied_at: row.last_replied_at || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+async function checkChatRateLimit(request, env) {
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'local';
+  const ipKey = String(ip).slice(0, 64);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const windowSec = 600; // 10 minutes
+  const maxPerWindow = 18;
+  try {
+    const existing = await env.DB.prepare(
+      'SELECT window_start, count FROM chat_rate_limits WHERE ip_key = ?'
+    ).bind(ipKey).first();
+    if (!existing || nowSec - Number(existing.window_start) >= windowSec) {
+      await env.DB.prepare(`
+        INSERT INTO chat_rate_limits (ip_key, window_start, count)
+        VALUES (?, ?, 1)
+        ON CONFLICT(ip_key) DO UPDATE SET window_start = excluded.window_start, count = 1
+      `).bind(ipKey, nowSec).run();
+      return { allowed: true };
+    }
+    const nextCount = Number(existing.count) + 1;
+    if (nextCount > maxPerWindow) {
+      return { allowed: false };
+    }
+    await env.DB.prepare(
+      'UPDATE chat_rate_limits SET count = ? WHERE ip_key = ?'
+    ).bind(nextCount, ipKey).run();
+    return { allowed: true };
+  } catch {
+    // Never block chat if rate-limit table is temporarily unavailable
+    return { allowed: true };
+  }
+}
+
+async function loadChatLiveContext(env) {
+  const nowIso = new Date().toISOString();
+  await expireWeeklyDropHolds(env, nowIso).catch(() => {});
+  const [{ results: activeRows }, { results: printRows }] = await Promise.all([
+    env.DB.prepare(
+      "SELECT * FROM weekly_drops WHERE status = 'active' ORDER BY pickup_date ASC, closes_at ASC LIMIT 4"
+    ).all(),
+    env.DB.prepare(
+      "SELECT name, price_cents, print_category, stock_qty FROM market_items WHERE active = 1 AND department = '3d_prints' AND show_online = 1 ORDER BY display_order ASC LIMIT 24"
+    ).all(),
+  ]);
+
+  const liveDrops = (
+    await Promise.all(
+      (activeRows || []).map(async (row) => {
+        const details = await loadWeeklyDropDetails(env, row, nowIso);
+        return serializePublicDrop(row, details.availability, nowIso);
+      })
+    )
+  ).filter((d) => d && d.state !== 'closed');
+
+  return { liveDrops, activePrints: printRows || [] };
+}
+
+async function handlePublicChat(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const turn = sanitizeChatTurn(body);
+  if (!turn.ok) return json({ error: turn.error }, 400);
+
+  const rl = await checkChatRateLimit(request, env);
+  if (!rl.allowed) {
+    return json({
+      reply:
+        turn.language === 'es'
+          ? 'Has enviado varios mensajes seguidos. Toca "Escribir a Jeff y Bex" para dejarnos tu pregunta directamente y te responderemos por correo.'
+          : 'You have sent several messages in a row — tap "Message Jeff & Bex" below so we can reply directly to your email!',
+      suggest_handoff: true,
+      rate_limited: true,
+    }, 200);
+  }
+
+  const { liveDrops, activePrints } = await loadChatLiveContext(env);
+  const flags = detectSensitiveOrHandoffIntent(turn.message);
+  let reply = '';
+  let modelUsed = 'fallback';
+
+  if (env.AI && typeof env.AI.run === 'function') {
+    try {
+      const systemPrompt = buildBakerySystemPrompt({
+        liveDrops,
+        activePrints,
+        language: turn.language,
+        pagePath: turn.pagePath,
+      });
+      const aiRes = await env.AI.run(CHAT_MODEL, {
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...turn.history,
+          { role: 'user', content: turn.message },
+        ],
+        max_tokens: 260,
+        temperature: 0.35,
+      });
+      const candidate = String(
+        aiRes?.response ||
+        aiRes?.choices?.[0]?.message?.content ||
+        ''
+      ).trim();
+      if (candidate) {
+        reply = candidate;
+        modelUsed = CHAT_MODEL;
+      }
+    } catch (err) {
+      console.error('Workers AI chat failed, using fallback:', err);
+    }
+  }
+
+  if (!reply) {
+    reply = buildFallbackChatReply({
+      message: turn.message,
+      liveDrops,
+      activePrints,
+      language: turn.language,
+    });
+  }
+
+  return json({
+    reply,
+    suggest_handoff: flags.suggestHandoff,
+    model_used: modelUsed,
+  }, 200);
+}
+
+async function createSupportMessage(request, env, ctx) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const parsed = sanitizeSupportMessageInput(body);
+  if (!parsed.ok) return json({ error: parsed.error }, 400);
+  const d = parsed.data;
+
+  const insert = await env.DB.prepare(`
+    INSERT INTO support_messages
+      (customer_name, customer_email, customer_phone, topic, page_path, language, status, messages_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'new', ?, datetime('now'), datetime('now'))
+  `).bind(
+    d.customer_name,
+    d.customer_email,
+    d.customer_phone,
+    d.topic,
+    d.page_path,
+    d.language,
+    JSON.stringify(d.messages),
+  ).run();
+
+  const id = Number(insert.meta.last_row_id);
+
+  // Notify Jeff & Bex immediately on Telegram + send polite customer acknowledgment email
+  const notifyWork = async () => {
+    if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) {
+      const tgMsg = [
+        `💬 *New Customer Message #${id}*`,
+        `👤 ${escapeTgMarkdown(d.customer_name)}`,
+        `📧 ${escapeTgMarkdown(d.customer_email)}${d.customer_phone ? ` · 📱 ${escapeTgMarkdown(d.customer_phone)}` : ''}`,
+        `📍 Page: ${escapeTgMarkdown(d.page_path)}`,
+        `📝 ${escapeTgMarkdown(d.latest_message.slice(0, 350))}`,
+        `Reply from @muy-rico.com in Admin → Messages`,
+      ].join('\n');
+      await notifyTelegram(env, tgMsg);
+    }
+
+    if (env.RESEND_API_KEY) {
+      const isEs = d.language === 'es';
+      const firstName = d.customer_name.split(/\s+/)[0] || (isEs ? 'hola' : 'there');
+      const subject = isEs
+        ? `Recibimos tu mensaje — Muy Rico (#${id})`
+        : `We got your message — Muy Rico (#${id})`;
+      const text = isEs
+        ? `Hola ${firstName},\n\n¡Gracias por escribir a Muy Rico! Recibimos tu mensaje y Jeff o Bex te responderán muy pronto desde @muy-rico.com.\n\nTu mensaje:\n${d.latest_message}\n\n— Familia Muy Rico · Holland, MI`
+        : `Hi ${firstName},\n\nThanks for reaching out to Muy Rico! We received your message and Jeff or Bex will reply soon from @muy-rico.com.\n\nYour message:\n${d.latest_message}\n\n— Muy Rico Family · Holland, MI`;
+      const html = `<div style="font-family:Figtree,-apple-system,sans-serif;max-width:540px;margin:0 auto;padding:24px;background:#FAF6EC;color:#243B30;border-radius:16px;border:1px solid #e5dccb;">
+        <strong style="font-family:Georgia,serif;font-size:20px;color:#1E4636;">Muy Rico</strong>
+        <p style="margin:14px 0 10px;font-size:15px;">${isEs ? `Hola ${firstName.replace(/</g, '&lt;')},` : `Hi ${firstName.replace(/</g, '&lt;')},`}</p>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.55;">${isEs
+          ? '¡Gracias por escribirnos! Recibimos tu mensaje y Jeff o Bex te responderán pronto desde <strong>@muy-rico.com</strong>.'
+          : 'Thanks for reaching out! We received your message and Jeff or Bex will reply personally soon from <strong>@muy-rico.com</strong>.'}</p>
+        <div style="background:#FFFDF7;border:1px solid #e5dccb;border-radius:12px;padding:12px 14px;font-size:14px;color:#4D635A;">${d.latest_message.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(/\n/g, '<br/>')}</div>
+      </div>`;
+      try {
+        await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + env.RESEND_API_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: env.EMAIL_FROM || 'Muy Rico Bakery <orders@muy-rico.com>',
+            reply_to: 'jeff@muy-rico.com',
+            to: [d.customer_email],
+            subject,
+            text,
+            html,
+          }),
+        });
+      } catch (err) {
+        console.error('Support ack email failed:', err);
+      }
+    }
+  };
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(notifyWork());
+  } else {
+    await notifyWork();
+  }
+
+  return json({ ok: true, id }, 201);
+}
+
+async function listSupportMessages(env, url) {
+  const statusFilter = (url?.searchParams?.get('status') || '').trim().toLowerCase();
+  const useFilter = ALLOWED_SUPPORT_STATUSES.includes(statusFilter);
+  const query = useFilter
+    ? 'SELECT * FROM support_messages WHERE status = ? ORDER BY updated_at DESC, id DESC LIMIT 150'
+    : `SELECT * FROM support_messages
+       ORDER BY
+         CASE status WHEN 'new' THEN 0 WHEN 'replied' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END ASC,
+         updated_at DESC,
+         id DESC
+       LIMIT 150`;
+  const [{ results }, countRow] = await Promise.all([
+    useFilter ? env.DB.prepare(query).bind(statusFilter).all() : env.DB.prepare(query).all(),
+    env.DB.prepare("SELECT COUNT(*) AS cnt FROM support_messages WHERE status = 'new'").first(),
+  ]);
+  return json({
+    messages: (results || []).map(mapSupportMessageRow),
+    new_count: Number(countRow?.cnt) || 0,
+  }, 200);
+}
+
+async function replySupportMessage(id, request, env) {
+  const existing = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Message thread not found' }, 404);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const replyText = String(body.reply_text || '').trim().slice(0, 4000);
+  if (!replyText) return json({ error: 'Please write a reply before sending.' }, 400);
+
+  const sender = resolveSenderIdentity(body.sender_id || body.from);
+  const mapped = mapSupportMessageRow(existing);
+  const lastCustomerMsg = [...mapped.messages].reverse().find((m) => m.role === 'customer')?.text || '';
+
+  const mail = buildSupportReplyEmail({
+    customerName: mapped.customer_name,
+    originalQuestion: lastCustomerMsg,
+    replyText,
+    sender,
+    language: mapped.language,
+    threadId: id,
+  });
+
+  if (!env.RESEND_API_KEY) {
+    return json({ error: 'Email sending is not configured (missing RESEND_API_KEY)' }, 500);
+  }
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + env.RESEND_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: mail.from,
+      reply_to: mail.reply_to,
+      to: [mapped.customer_email],
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error('Resend support reply failed:', res.status, errText);
+    return json({ error: `Email delivery failed (${res.status})` }, 502);
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextMessages = [
+    ...mapped.messages,
+    {
+      role: 'staff',
+      text: replyText,
+      sender_label: sender.name,
+      sender_email: sender.email,
+      at: nowIso,
+    },
+  ];
+
+  await env.DB.prepare(`
+    UPDATE support_messages
+    SET messages_json = ?,
+        status = 'replied',
+        last_reply_from = ?,
+        last_replied_at = datetime('now'),
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).bind(JSON.stringify(nextMessages), sender.email, id).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(id).first();
+  return json({ ok: true, message: mapSupportMessageRow(updated), sent_from: sender.email }, 200);
+}
+
+async function updateSupportMessage(id, request, env) {
+  const existing = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(id).first();
+  if (!existing) return json({ error: 'Message thread not found' }, 404);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  const status = String(body.status || '').trim().toLowerCase();
+  if (!ALLOWED_SUPPORT_STATUSES.includes(status)) {
+    return json({ error: `Invalid status. Must be one of: ${ALLOWED_SUPPORT_STATUSES.join(', ')}` }, 400);
+  }
+  await env.DB.prepare(
+    "UPDATE support_messages SET status = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(status, id).run();
+  const updated = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(id).first();
+  return json({ ok: true, message: mapSupportMessageRow(updated) }, 200);
+}
+
+async function deleteSupportMessage(id, env) {
+  const r = await env.DB.prepare('DELETE FROM support_messages WHERE id = ?').bind(id).run();
+  if (!r.meta.changes) return json({ error: 'Message thread not found' }, 404);
+  return json({ ok: true }, 200);
+}
+
+// ─── Quote Clarification Messaging & Inbound Email Sync ──────────────────────
+
+async function ensureQuotePublicToken(quote, env) {
+  if (quote.public_token) return quote.public_token;
+  const tok = generateQuoteToken();
+  await env.DB.prepare(
+    "UPDATE cake_quotes SET public_token = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(tok, quote.id).run();
+  return tok;
+}
+
+async function getOrCreateQuoteSupportThread(quote, env, initialStatus = 'new') {
+  const existing = await env.DB.prepare(
+    'SELECT * FROM support_messages WHERE quote_id = ? ORDER BY id DESC LIMIT 1'
+  ).bind(quote.id).first();
+  if (existing) return existing;
+
+  const lang = (quote.language || 'en').toLowerCase() === 'es' ? 'es' : 'en';
+  const ins = await env.DB.prepare(`
+    INSERT INTO support_messages
+      (quote_id, customer_name, customer_email, customer_phone, topic, page_path, language, status, messages_json)
+    VALUES (?, ?, ?, ?, 'custom_cake', '/quote-reply.html', ?, ?, '[]')
+  `).bind(
+    quote.id,
+    quote.customer_name || 'Customer',
+    (quote.email || '').trim().toLowerCase(),
+    quote.phone || null,
+    lang,
+    initialStatus,
+  ).run();
+  const threadId = Number(ins.meta.last_row_id);
+  return await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(threadId).first();
+}
+
+function sanitizeQuoteImageUrls(rawUrls, env) {
+  if (!Array.isArray(rawUrls)) return [];
+  const r2PublicId = env.R2_PUBLIC_ID || '71c703c51efd43de8dde4439bd02a8af';
+  const prefix = `https://pub-${r2PublicId}.r2.dev/quotes/`;
+  const clean = [];
+  for (const u of rawUrls) {
+    const s = String(u || '').trim();
+    if (s.startsWith(prefix) && !clean.includes(s)) {
+      clean.push(s);
+    }
+    if (clean.length >= 5) break;
+  }
+  return clean;
+}
+
+async function appendImagesToQuoteInspiration(quote, imageUrls, env) {
+  if (!imageUrls.length) return parseQuoteInspiration(quote.inspiration);
+  const current = parseQuoteInspiration(quote.inspiration);
+  const existingUrls = new Set(current.map((e) => String(e?.image_url || '').trim()).filter(Boolean));
+  const next = [...current];
+  for (const url of imageUrls) {
+    if (!existingUrls.has(url)) {
+      next.push({ title: 'Customer reply photo', image_url: url });
+      existingUrls.add(url);
+    }
+  }
+  const refImg = quote.reference_image_url || imageUrls[0] || null;
+  await env.DB.prepare(
+    "UPDATE cake_quotes SET inspiration = ?, reference_image_url = COALESCE(reference_image_url, ?), updated_at = datetime('now') WHERE id = ?"
+  ).bind(JSON.stringify(next), refImg, quote.id).run();
+  return next;
+}
+
+async function getAdminQuoteMessages(quoteId, env) {
+  const quote = await env.DB.prepare(
+    `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+  ).bind(quoteId).first();
+  if (!quote) return json({ error: 'Quote not found' }, 404);
+
+  const threadRow = await env.DB.prepare(
+    'SELECT * FROM support_messages WHERE quote_id = ? ORDER BY id DESC LIMIT 1'
+  ).bind(quoteId).first();
+
+  return json({
+    quote_id: quoteId,
+    thread: threadRow ? mapSupportMessageRow(threadRow) : null,
+    reply_url: quote.public_token ? buildQuoteReplyUrl(quoteId, quote.public_token) : null,
+  }, 200);
+}
+
+async function sendAdminQuoteMessage(quoteId, request, env) {
+  const quote = await env.DB.prepare(
+    `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+  ).bind(quoteId).first();
+  if (!quote) return json({ error: 'Quote not found' }, 404);
+  if (quote.status === 'archived') {
+    return json({ error: 'Quote is archived; unarchive before messaging.' }, 400);
+  }
+  if (!quote.email) {
+    return json({ error: 'Customer email is missing on this quote.' }, 400);
+  }
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  const messageText = String(body.message_text || body.reply_text || '').trim().slice(0, 4000);
+  if (!messageText) return json({ error: 'Please write a message before sending.' }, 400);
+
+  if (!env.RESEND_API_KEY) {
+    return json({ error: 'Email sending is not configured (missing RESEND_API_KEY)' }, 500);
+  }
+
+  const token = await ensureQuotePublicToken(quote, env);
+  const replyUrl = buildQuoteReplyUrl(quoteId, token);
+  const sender = resolveSenderIdentity(body.sender_id || body.from);
+  const lang = (body.language || quote.language || 'en').toLowerCase() === 'es' ? 'es' : 'en';
+
+  const mail = buildQuoteClarificationEmail({
+    quote: { ...quote, public_token: token },
+    messageText,
+    sender,
+    language: lang,
+    replyUrl,
+  });
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + env.RESEND_API_KEY,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: mail.from,
+      reply_to: mail.reply_to,
+      to: [quote.email],
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error('Resend quote clarification failed:', res.status, errText);
+    return json({ error: `Email delivery failed (${res.status})` }, 502);
+  }
+
+  const threadRow = await getOrCreateQuoteSupportThread(quote, env, 'replied');
+  const mapped = mapSupportMessageRow(threadRow);
+  const nowIso = new Date().toISOString();
+  const nextMessages = [
+    ...mapped.messages,
+    {
+      role: 'staff',
+      text: messageText,
+      sender_label: sender.name,
+      sender_email: sender.email,
+      channel: 'email',
+      at: nowIso,
+    },
+  ];
+
+  await env.DB.prepare(`
+    UPDATE support_messages
+    SET messages_json = ?,
+        status = 'replied',
+        last_reply_from = ?,
+        last_replied_at = datetime('now'),
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).bind(JSON.stringify(nextMessages), sender.email, threadRow.id).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(threadRow.id).first();
+  return json({
+    ok: true,
+    thread: mapSupportMessageRow(updated),
+    reply_url: replyUrl,
+    sent_from: sender.email,
+  }, 200);
+}
+
+async function getQuotePublicThread(quoteId, request, env) {
+  const url = new URL(request.url);
+  const token = url.searchParams.get('t') || '';
+  const quote = await env.DB.prepare(
+    `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+  ).bind(quoteId).first();
+  if (!quote) return json({ error: 'Not found' }, 404);
+  if (!quote.public_token || token !== quote.public_token) {
+    return json({ error: 'Invalid token' }, 403);
+  }
+
+  const [itemsByQuote, threadRow] = await Promise.all([
+    getQuoteItems(env, [quoteId]),
+    env.DB.prepare('SELECT * FROM support_messages WHERE quote_id = ? ORDER BY id DESC LIMIT 1').bind(quoteId).first(),
+  ]);
+  const rawItems = itemsByQuote[quoteId] || [];
+  const mappedItems = rawItems.map((i) => ({
+    name: quoteItemDisplayName(i),
+    qty: quoteItemQty(i),
+  }));
+  const thread = threadRow ? mapSupportMessageRow(threadRow) : null;
+  const canPay = quote.quoted_price != null && quote.status !== 'archived' && quote.status !== 'converted' && !quote.deposit_paid_at;
+
+  return json({
+    id: Number(quote.id),
+    customer_name: quote.customer_name,
+    occasion: quote.occasion || null,
+    desired_date: quote.desired_date || null,
+    language: (quote.language || 'en').toLowerCase() === 'es' ? 'es' : 'en',
+    status: quote.status,
+    has_price: quote.quoted_price != null,
+    quoted_price: quote.quoted_price != null ? Number(quote.quoted_price) : null,
+    pay_url: canPay ? buildPayUrl(quoteId, quote.public_token) : null,
+    items: mappedItems,
+    inspiration: parseQuoteInspiration(quote.inspiration),
+    reference_image_url: quote.reference_image_url || null,
+    messages: thread ? thread.messages : [],
+  }, 200);
+}
+
+async function postQuotePublicReply(quoteId, request, env, ctx) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+
+  const token = String(body.token || new URL(request.url).searchParams.get('t') || '').trim();
+  const quote = await env.DB.prepare(
+    `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+  ).bind(quoteId).first();
+  if (!quote) return json({ error: 'Not found' }, 404);
+  if (!quote.public_token || token !== quote.public_token) {
+    return json({ error: 'Invalid token' }, 403);
+  }
+  if (quote.status === 'archived') {
+    return json({ error: 'This quote is no longer active.' }, 400);
+  }
+
+  const cleanMsg = String(body.message || '').trim().slice(0, 2000);
+  const validUrls = sanitizeQuoteImageUrls(body.image_urls, env);
+  if (!cleanMsg && validUrls.length === 0) {
+    return json({ error: 'Please write a reply or attach a photo.' }, 400);
+  }
+
+  const threadRow = await getOrCreateQuoteSupportThread(quote, env, 'new');
+  const mapped = mapSupportMessageRow(threadRow);
+  const nowIso = new Date().toISOString();
+  const entry = {
+    role: 'customer',
+    text: cleanMsg || (quote.language === 'es' ? '(Subió foto de inspiración)' : '(Uploaded inspiration photo)'),
+    channel: 'web',
+    at: nowIso,
+    ...(validUrls.length ? { images: validUrls } : {}),
+  };
+  const nextMessages = [...mapped.messages, entry];
+
+  await env.DB.prepare(`
+    UPDATE support_messages
+    SET messages_json = ?,
+        status = 'new',
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).bind(JSON.stringify(nextMessages), threadRow.id).run();
+
+  const nextInspiration = await appendImagesToQuoteInspiration(quote, validUrls, env);
+
+  const preview = entry.text.length > 180 ? entry.text.slice(0, 177) + '…' : entry.text;
+  const tgMsg = [
+    `💬 <b>Quote #${quoteId} Reply</b> (${quote.customer_name})`,
+    preview,
+    validUrls.length ? `📸 ${validUrls.length} new photo(s) attached to Quote #${quoteId}` : '',
+    `🔗 https://muy-rico.com/admin/`,
+  ].filter(Boolean).join('\n');
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(notifyTelegram(env, tgMsg));
+  } else {
+    await notifyTelegram(env, tgMsg);
+  }
+
+  return json({ ok: true, messages: nextMessages, inspiration: nextInspiration }, 200);
+}
+
+async function handleInboundEmail(message, env, ctx) {
+  let rawBuffer;
+  try {
+    rawBuffer = await new Response(message.raw).arrayBuffer();
+  } catch (err) {
+    console.error('Failed to buffer inbound email:', err);
+    return;
+  }
+
+  let parsed;
+  try {
+    parsed = await PostalMime.parse(rawBuffer);
+  } catch (err) {
+    console.error('PostalMime parse failed:', err);
+    parsed = { subject: message.headers?.get('subject') || '', text: '', html: '', attachments: [] };
+  }
+
+  const subject = parsed.subject || message.headers?.get('subject') || '';
+  const target = parseInboundRoutingTarget({ to: message.to, subject });
+  const forwardTo = resolveForwardDestination(target.baseRecipient);
+
+  const skipIngest = isAutoResponderEmail({ from: message.from, headers: message.headers });
+  if (!skipIngest) {
+    try {
+      const rawText = parsed.text || stripHtmlToText(parsed.html || '');
+      const cleanText = stripQuotedEmailReply(rawText);
+
+      // Upload up to 5 image attachments to R2
+      const uploadedUrls = [];
+      const r2Id = env.R2_PUBLIC_ID || '71c703c51efd43de8dde4439bd02a8af';
+      const atts = Array.isArray(parsed.attachments) ? parsed.attachments : [];
+      for (const att of atts) {
+        if (uploadedUrls.length >= 5) break;
+        const mime = String(att.mimeType || '').toLowerCase();
+        if (!mime.startsWith('image/')) continue;
+        const content = att.content;
+        const byteLength = content?.byteLength ?? content?.length ?? 0;
+        if (!byteLength || byteLength > MAX_IMG_BYTES) continue;
+        const ext = (mime.split('/')[1] || 'jpg').split(';')[0].replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'jpg';
+        const key = `quotes/email-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        await env.IMAGES_BUCKET.put(key, content, { httpMetadata: { contentType: mime } });
+        uploadedUrls.push(`https://pub-${r2Id}.r2.dev/${key}`);
+      }
+
+      if (cleanText || uploadedUrls.length > 0) {
+        const senderEmail = String(parsed.from?.address || message.from || '').trim().toLowerCase();
+        const senderName = String(parsed.from?.name || senderEmail.split('@')[0] || 'Customer').trim().slice(0, 120);
+
+        let linkedQuote = null;
+        let threadRow = null;
+
+        if (target.quoteId) {
+          linkedQuote = await env.DB.prepare(
+            `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+          ).bind(target.quoteId).first();
+          if (linkedQuote) {
+            threadRow = await getOrCreateQuoteSupportThread(linkedQuote, env, 'new');
+          }
+        }
+
+        if (!threadRow && target.threadId) {
+          threadRow = await env.DB.prepare(
+            'SELECT * FROM support_messages WHERE id = ?'
+          ).bind(target.threadId).first();
+          if (threadRow?.quote_id) {
+            linkedQuote = await env.DB.prepare(
+              `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+            ).bind(threadRow.quote_id).first();
+          }
+        }
+
+        if (!threadRow && senderEmail) {
+          threadRow = await env.DB.prepare(
+            "SELECT * FROM support_messages WHERE LOWER(customer_email) = ? AND status != 'archived' ORDER BY updated_at DESC, id DESC LIMIT 1"
+          ).bind(senderEmail).first();
+          if (threadRow?.quote_id) {
+            linkedQuote = await env.DB.prepare(
+              `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE id = ?`
+            ).bind(threadRow.quote_id).first();
+          }
+        }
+
+        if (!threadRow && senderEmail) {
+          linkedQuote = await env.DB.prepare(
+            `SELECT ${QUOTE_FIELDS.join(', ')} FROM cake_quotes WHERE LOWER(email) = ? AND status != 'archived' ORDER BY updated_at DESC, id DESC LIMIT 1`
+          ).bind(senderEmail).first();
+          if (linkedQuote) {
+            threadRow = await getOrCreateQuoteSupportThread(linkedQuote, env, 'new');
+          }
+        }
+
+        if (!threadRow) {
+          const ins = await env.DB.prepare(`
+            INSERT INTO support_messages
+              (customer_name, customer_email, topic, page_path, language, status, messages_json)
+            VALUES (?, ?, 'general', '/email', 'en', 'new', '[]')
+          `).bind(senderName, senderEmail || 'unknown@example.com').run();
+          threadRow = await env.DB.prepare('SELECT * FROM support_messages WHERE id = ?').bind(Number(ins.meta.last_row_id)).first();
+        }
+
+        const mapped = mapSupportMessageRow(threadRow);
+        const nowIso = new Date().toISOString();
+        const entry = {
+          role: 'customer',
+          text: cleanText || '(Sent photo attachment)',
+          channel: 'email',
+          at: nowIso,
+          ...(uploadedUrls.length ? { images: uploadedUrls } : {}),
+        };
+        const nextMessages = [...mapped.messages, entry];
+
+        await env.DB.prepare(`
+          UPDATE support_messages
+          SET messages_json = ?,
+              status = 'new',
+              updated_at = datetime('now')
+          WHERE id = ?
+        `).bind(JSON.stringify(nextMessages), threadRow.id).run();
+
+        if (linkedQuote && uploadedUrls.length > 0) {
+          await appendImagesToQuoteInspiration(linkedQuote, uploadedUrls, env);
+        }
+
+        const tag = linkedQuote ? `Quote #${linkedQuote.id}` : `Thread #${threadRow.id}`;
+        const snippet = entry.text.length > 180 ? entry.text.slice(0, 177) + '…' : entry.text;
+        const tgMsg = [
+          `📧 <b>Email Reply Synced — ${tag}</b> (${mapped.customer_name})`,
+          snippet,
+          uploadedUrls.length ? `📸 ${uploadedUrls.length} photo(s) attached` : '',
+          `🔗 https://muy-rico.com/admin/`,
+        ].filter(Boolean).join('\n');
+
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(notifyTelegram(env, tgMsg));
+        } else {
+          await notifyTelegram(env, tgMsg);
+        }
+      }
+    } catch (err) {
+      console.error('Inbound email ingest error:', err);
+    }
+  }
+
+  try {
+    await message.forward(forwardTo);
+  } catch (fwdErr) {
+    console.error('Email forward failed:', fwdErr);
+  }
+}
+
 // Exported for unit tests — see tests/row-to-quote.test.js
-export { rowToQuote };
+export { rowToQuote, handleInboundEmail };
