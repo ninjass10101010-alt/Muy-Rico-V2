@@ -246,6 +246,13 @@
       object-position: center;
       display: block;
     }
+    .wk-hero-photo.is-clean-cover .wk-hero-scrim {
+      display: none;
+    }
+    .wk-hero-photo.is-clean-cover::after {
+      inset: 8px;
+      border-color: rgba(245, 220, 155, 0.52);
+    }
     .wk-hero-scrim {
       position: absolute;
       inset: 0;
@@ -1985,9 +1992,9 @@
               <span data-en="Continue to Full Payment" data-es="Continuar al Pago Total">Continue to Full Payment</span>
             </button>
             <p style="text-align:center;font-size:0.78rem;color:var(--color-text-muted);margin:0.65rem 0 0;" class="lang-fade"
-               data-es="Pago completo requerido para apartar tu lote y horario de domingo."
-               data-en="Full payment is required to reserve your batch and Sunday wave.">
-              Full payment is required to reserve your batch and Sunday wave.
+               data-es="Pago completo requerido para apartar tu lote y horario de recogida."
+               data-en="Full payment is required to reserve your batch and pickup window.">
+              Full payment is required to reserve your batch and pickup window.
             </p>
           </form>
         </div>
@@ -1998,9 +2005,9 @@
               data-es="Completa tu Pago" data-en="Complete Your Payment">Complete Your Payment</h3>
           <p id="wk-payment-summary" style="margin:0 0 1rem;font-weight:700;color:var(--clay);"></p>
           <p style="margin:0 0 1rem;font-size:0.84rem;color:var(--color-text-muted);" class="lang-fade"
-             data-es="Tu lote está apartado por 15 minutos mientras completas el pago."
-             data-en="Your batch and Sunday slot are held for 15 minutes while you complete payment.">
-            Your batch and Sunday slot are held for 15 minutes while you complete payment.
+             data-es="Tu lote y horario de recogida están apartados por 15 minutos mientras completas el pago."
+             data-en="Your batch and pickup slot are held for 15 minutes while you complete payment.">
+            Your batch and pickup slot are held for 15 minutes while you complete payment.
           </p>
 
           <div class="payment-tabs">
@@ -2849,10 +2856,62 @@
       renderFulfillmentPanels();
     }
 
+    function parseSlotStartMinutes(label) {
+      const m = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i.exec(String(label || ''));
+      if (!m) return Number.POSITIVE_INFINITY;
+      let h = Number(m[1]) % 12;
+      if (m[3].toUpperCase() === 'PM') h += 12;
+      return h * 60 + Number(m[2] || 0);
+    }
+
+    function formatCloseTime(isoStr, lang = currentLang) {
+      if (!isoStr) return '';
+      const dt = new Date(isoStr);
+      if (Number.isNaN(dt.getTime())) return '';
+      try {
+        const tz = 'America/Detroit';
+        if (lang === 'es') {
+          const dayPart = new Intl.DateTimeFormat('es-US', {
+            timeZone: tz,
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+          }).format(dt);
+          const timePart = new Intl.DateTimeFormat('es-US', {
+            timeZone: tz,
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          }).format(dt);
+          return `Cierra ${dayPart} a las ${timePart}`;
+        }
+        const dayPart = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          weekday: 'long',
+          month: 'short',
+          day: 'numeric',
+        }).format(dt);
+        const timePart = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        }).format(dt);
+        return `Closes ${dayPart} at ${timePart}`;
+      } catch {
+        return '';
+      }
+    }
+
     function renderWaves() {
       const grid = document.getElementById('wk-waves-grid');
       if (!grid || !currentDrop) return;
-      const slots = currentDrop.pickup_slots || [];
+      const slots = [...(currentDrop.pickup_slots || [])].sort((a, b) => {
+        const da = parseSlotStartMinutes(a.label);
+        const db = parseSlotStartMinutes(b.label);
+        if (da !== db) return da - db;
+        return String(a.label || '').localeCompare(String(b.label || ''));
+      });
       if (!slots.some(s => s.id === selectedSlotId && s.remaining_slots > 0)) {
         const firstOpen = slots.find(s => s.remaining_slots > 0);
         selectedSlotId = firstOpen ? firstOpen.id : '';
@@ -3215,8 +3274,8 @@
         if (theme === 'christmas') {
           const starSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.3 6.7L21 11l-6.7 2.3L12 20l-2.3-6.7L3 11l6.7-2.3z"/></svg>';
           const text = currentLang === 'es'
-            ? 'Celebración Navideña · Muy Rico'
-            : 'Christmas Celebration · Muy Rico';
+            ? 'Celebración de Fiestas · Muy Rico'
+            : 'Holiday Celebration · Muy Rico';
           ribbon.innerHTML = `${starSvg}<span>${escapeHtml(text)}</span>${starSvg}`;
           ribbon.style.display = 'flex';
         } else if (theme === 'new_year') {
@@ -3301,9 +3360,11 @@
           heroImg.src = heroImageUrl;
           heroImg.alt = dropTitle;
         }
+        // Custom cookie-box flat-lay cover carries the Muy Rico logo centered at bottom; keep it unobstructed.
+        heroPhoto.classList.toggle('is-clean-cover', hasBoxes);
         if (heroKicker) {
           heroKicker.textContent = activeTheme === 'christmas'
-            ? (currentLang === 'es' ? '✦ Celebración Navideña' : '✦ Christmas Celebration')
+            ? (currentLang === 'es' ? '✦ Celebración de Fiestas' : '✦ Holiday Celebration')
             : activeTheme === 'new_year'
               ? (currentLang === 'es' ? '✦ Celebración de Año Nuevo ✦' : "✦ New Year's Celebration ✦")
               : '';
@@ -3405,18 +3466,20 @@
             }
             heroPhoto.style.display = 'block';
           } else if (activeTheme === 'christmas') {
+            heroPhoto.classList.remove('is-clean-cover');
             if (heroImg) {
               heroImg.src = 'https://pub-71c703c51efd43de8dde4439bd02a8af.r2.dev/products/xmas-2026-studio-hero-landscape-v5.jpg';
-              heroImg.alt = 'Muy Rico Christmas treats on a wooden board: cookie pie, Muy Rico Chow, dipped sandwich cookies, cake pops, chocolate and white Rice Treats, and a chocolate chip cookie';
+              heroImg.alt = 'Muy Rico Holiday treats on a wooden board: cookie pie, Muy Rico Chow, dipped sandwich cookies, cake pops, chocolate and white Rice Treats, and a chocolate chip cookie';
             }
             if (heroKicker) {
-              heroKicker.textContent = currentLang === 'es' ? '✦ Celebración Navideña' : '✦ Christmas Celebration';
+              heroKicker.textContent = currentLang === 'es' ? '✦ Celebración de Fiestas' : '✦ Holiday Celebration';
             }
             if (heroBannerTitle) {
               heroBannerTitle.textContent = `${dropTitle} · ${dayLabel}`;
             }
             heroPhoto.style.display = 'block';
           } else {
+            heroPhoto.classList.remove('is-clean-cover');
             heroPhoto.style.display = 'none';
           }
         }
@@ -3430,14 +3493,16 @@
       pill.className = 'wk-status-pill ' + (state === 'live' ? 'is-live' : state === 'coming_soon' ? 'is-soon' : 'is-closed');
       if (state === 'live') {
         if (activeTheme === 'christmas') {
-          pillText.textContent = currentLang === 'es' ? '🎄 VENTA NAVIDEÑA ABIERTA' : '🎄 CHRISTMAS DROP LIVE';
+          pillText.textContent = currentLang === 'es' ? '✨ VENTA DE FIESTAS ABIERTA' : '✨ HOLIDAY DROP LIVE';
         } else if (activeTheme === 'new_year') {
           pillText.textContent = currentLang === 'es' ? '✨ VENTA DE AÑO NUEVO ABIERTA' : "✨ NEW YEAR'S DROP LIVE";
         } else {
           pillText.textContent = currentLang === 'es' ? 'VENTA ABIERTA' : 'DROP IS LIVE';
         }
+        const closeText = formatCloseTime(currentDrop.closes_at, currentLang);
         metaBar.innerHTML = `
           <span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>
+          ${closeText ? `<span class="wk-meta-chip">⏰ ${escapeHtml(closeText)}</span>` : ''}
           <span class="wk-meta-chip" id="wk-countdown-chip"></span>`;
         startCountdown(currentDrop.closes_at, 'Closes in', 'Cierra en');
       } else if (state === 'coming_soon') {
