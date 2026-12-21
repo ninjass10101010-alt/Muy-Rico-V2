@@ -291,6 +291,18 @@ export function normalizeDropPayload(body = {}, existing = null) {
   const rawItems = body.items !== undefined ? body.items : null;
   const items = rawItems !== null ? sanitizeItems(rawItems, id) : null;
 
+  let heroImageUrl = null;
+  {
+    const raw = body.hero_image_url !== undefined ? body.hero_image_url : existing?.hero_image_url;
+    const val = raw == null ? '' : String(raw).trim();
+    if (val) {
+      if (!/^(https?:\/\/|\/)/i.test(val)) {
+        return { ok: false, error: 'hero_image_url must be a URL' };
+      }
+      heroImageUrl = val;
+    }
+  }
+
   const drop = {
     id,
     title_en: titleEn,
@@ -308,6 +320,7 @@ export function normalizeDropPayload(body = {}, existing = null) {
     pickup_address_full: body.pickup_address_full !== undefined
       ? (body.pickup_address_full ? String(body.pickup_address_full).trim() : null)
       : (existing?.pickup_address_full ?? null),
+    hero_image_url: heroImageUrl,
     pickup_slots: pickupSlots,
     pickup_slots_json: JSON.stringify(pickupSlots),
     delivery_enabled: body.delivery_enabled !== undefined ? Boolean(body.delivery_enabled) : Boolean(existing?.delivery_enabled ?? 1),
@@ -442,6 +455,7 @@ export function serializePublicDrop(drop, availability, nowIso = new Date().toIS
       : 'auto',
     resolved_theme: resolveDropTheme(drop),
     state,
+    hero_image_url: drop.hero_image_url || null,
     opens_at: drop.opens_at,
     closes_at: drop.closes_at,
     pickup_date: drop.pickup_date,

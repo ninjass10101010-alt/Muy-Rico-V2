@@ -8786,11 +8786,11 @@ async function createWeeklyDrop(request, env) {
   await env.DB.prepare(`
     INSERT INTO weekly_drops
       (id, title_en, title_es, subtitle_en, subtitle_es, status, theme, opens_at, closes_at, pickup_date,
-       pickup_address_hint, pickup_address_full, pickup_slots_json,
+       pickup_address_hint, pickup_address_full, hero_image_url, pickup_slots_json,
        delivery_enabled, delivery_window, delivery_max_orders, delivery_zones_json,
        meetup_enabled, meetup_label, meetup_location, meetup_window,
        meetup_fee_cents, meetup_min_order_cents, meetup_max_orders, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
   `).bind(
     drop.id,
     drop.title_en,
@@ -8804,6 +8804,7 @@ async function createWeeklyDrop(request, env) {
     drop.pickup_date,
     drop.pickup_address_hint,
     drop.pickup_address_full,
+    drop.hero_image_url,
     drop.pickup_slots_json,
     drop.delivery_enabled ? 1 : 0,
     drop.delivery_window,
@@ -8841,7 +8842,7 @@ async function updateWeeklyDrop(id, request, env) {
     UPDATE weekly_drops SET
       title_en = ?, title_es = ?, subtitle_en = ?, subtitle_es = ?,
       status = ?, theme = ?, opens_at = ?, closes_at = ?, pickup_date = ?,
-      pickup_address_hint = ?, pickup_address_full = ?, pickup_slots_json = ?,
+      pickup_address_hint = ?, pickup_address_full = ?, hero_image_url = ?, pickup_slots_json = ?,
       delivery_enabled = ?, delivery_window = ?, delivery_max_orders = ?, delivery_zones_json = ?,
       meetup_enabled = ?, meetup_label = ?, meetup_location = ?, meetup_window = ?,
       meetup_fee_cents = ?, meetup_min_order_cents = ?, meetup_max_orders = ?,
@@ -8859,6 +8860,7 @@ async function updateWeeklyDrop(id, request, env) {
     drop.pickup_date,
     drop.pickup_address_hint,
     drop.pickup_address_full,
+    drop.hero_image_url,
     drop.pickup_slots_json,
     drop.delivery_enabled ? 1 : 0,
     drop.delivery_window,

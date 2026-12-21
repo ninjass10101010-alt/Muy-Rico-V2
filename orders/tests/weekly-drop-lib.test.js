@@ -827,3 +827,52 @@ describe('validateAndPriceWeeklyOrder — cookie boxes & packs', () => {
     expect(res.order.subtotal_cents).toBe(4800);
   });
 });
+
+describe('weekly drop hero_image_url', () => {
+  const heroBaseBody = {
+    title_en: 'Hero Week',
+    status: 'active',
+    opens_at: '2026-12-21T13:00:00.000Z',
+    closes_at: '2026-12-23T02:00:00.000Z',
+    pickup_date: '2026-12-23',
+  };
+
+  it('normalizes hero_image_url: trims, nulls empty, preserves existing when omitted', () => {
+    const a = normalizeDropPayload({ ...heroBaseBody, hero_image_url: '  https://pub-x.r2.dev/products/a.jpg  ' }, null);
+    expect(a.ok).toBe(true);
+    expect(a.drop.hero_image_url).toBe('https://pub-x.r2.dev/products/a.jpg');
+
+    const b = normalizeDropPayload({ ...heroBaseBody, hero_image_url: '   ' }, null);
+    expect(b.ok).toBe(true);
+    expect(b.drop.hero_image_url).toBeNull();
+
+    const existing = { id: 'drop_x', hero_image_url: 'https://pub-x.r2.dev/products/keep.jpg' };
+    const c = normalizeDropPayload({ ...heroBaseBody }, existing);
+    expect(c.ok).toBe(true);
+    expect(c.drop.hero_image_url).toBe('https://pub-x.r2.dev/products/keep.jpg');
+  });
+
+  it('rejects non-URL hero_image_url schemes', () => {
+    for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'ftp://x/y.jpg']) {
+      const res = normalizeDropPayload({ ...heroBaseBody, hero_image_url: bad }, null);
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/hero_image_url/);
+    }
+  });
+
+  it('accepts root-relative upload paths', () => {
+    const res = normalizeDropPayload({ ...heroBaseBody, hero_image_url: '/api/uploads/products/a.jpg' }, null);
+    expect(res.ok).toBe(true);
+    expect(res.drop.hero_image_url).toBe('/api/uploads/products/a.jpg');
+  });
+
+  it('public serialization exposes hero_image_url (null when unset)', () => {
+    const drop = makeDrop({ hero_image_url: 'https://pub-x.r2.dev/products/a.jpg' });
+    const pub = serializePublicDrop(drop, computeDropAvailability(drop, ITEMS, [], NOW), NOW);
+    expect(pub.hero_image_url).toBe('https://pub-x.r2.dev/products/a.jpg');
+
+    const plain = makeDrop();
+    const pubNull = serializePublicDrop(plain, computeDropAvailability(plain, ITEMS, [], NOW), NOW);
+    expect(pubNull.hero_image_url).toBeNull();
+  });
+});
