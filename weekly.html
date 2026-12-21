@@ -3044,7 +3044,34 @@
         itemsGridEl.classList.toggle('is-cookie-box-grid', hasBoxes);
       }
 
-      if (hasBoxes && heroGradient) {
+      const heroImageUrl = String(currentDrop.hero_image_url || '').trim();
+
+      if (heroImageUrl && heroPhoto) {
+        // Per-drop hero photo (Weekly Sale builder upload) wins over theme/gradient heroes.
+        const heroImg = document.getElementById('wk-hero-photo-img');
+        const heroKicker = document.getElementById('wk-hero-kicker');
+        const heroBannerTitle = document.getElementById('wk-hero-banner-title');
+        if (heroImg) {
+          heroImg.src = heroImageUrl;
+          heroImg.alt = dropTitle;
+        }
+        if (heroKicker) {
+          heroKicker.textContent = activeTheme === 'christmas'
+            ? (currentLang === 'es' ? '✦ Celebración Navideña' : '✦ Christmas Celebration')
+            : activeTheme === 'new_year'
+              ? (currentLang === 'es' ? '✦ Celebración de Año Nuevo ✦' : "✦ New Year's Celebration ✦")
+              : '';
+        }
+        if (heroBannerTitle) {
+          heroBannerTitle.textContent = `${dropTitle} · ${dayLabel}`;
+        }
+        heroPhoto.style.display = 'block';
+        if (heroGradient) heroGradient.style.display = 'none';
+        if (nyeHero) { nyeHero.style.display = 'none'; nyeHero.innerHTML = ''; }
+        if (boxSteps) boxSteps.style.display = hasBoxes ? 'flex' : 'none';
+        if (titleEl) titleEl.style.display = '';
+        if (subtitleEl) subtitleEl.style.display = '';
+      } else if (hasBoxes && heroGradient) {
         const gTitle = document.getElementById('wk-hero-gradient-title');
         const gSub = document.getElementById('wk-hero-gradient-sub');
         const gBadge = document.getElementById('wk-hero-gradient-badge');
