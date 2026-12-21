@@ -1,0 +1,3735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Weekly Bake Drop — Muy Rico | Holland &amp; Grand Rapids, MI</title>
+  <meta name="description" content="This week's rotating small-batch Mexican pan dulce &amp; bread drop from Muy Rico. Pre-order Monday–Thursday for Sunday pickup waves, GR meetup, or local delivery." />
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Muy Rico" />
+  <meta property="og:url" content="https://muy-rico.com/weekly" />
+  <meta property="og:title" content="Holiday Bake Drop — Muy Rico | Holland &amp; GR" />
+  <meta property="og:description" content="10 festive small-batch treats — Cake Pop Bouquets, Chocolate Chip Cookie Pie, Coqui Cookies, Dipped Rice Treats, Dipped Sandwich Cookies &amp; Muy Rico Chow! Pre-order by Thu Dec 17 at 9 PM for Sunday Dec 20 pickup or delivery." />
+  <meta property="og:image" content="https://muy-rico.com/holiday-drop-hero.jpg" />
+  <meta property="og:image:secure_url" content="https://muy-rico.com/holiday-drop-hero.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Muy Rico Holiday Bake Drop spread on a wooden board: Chocolate Chip Cookie Pie, Muy Rico Chow, dipped sandwich cookies, cake pops, and Rice Treats" />
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Holiday Bake Drop — Muy Rico | Holland &amp; GR" />
+  <meta name="twitter:description" content="10 festive small-batch treats — pre-order by Thu Dec 17 at 9 PM for Sunday Dec 20 pickup or delivery." />
+  <meta name="twitter:image" content="https://muy-rico.com/holiday-drop-hero.jpg" />
+
+  <!-- Favicon: MR monogram -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%231E4636%22/><text x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-family=%22Georgia,serif%22 font-style=%22italic%22 font-size=%2226%22 fill=%22%23FAF6EC%22>MR</text></svg>" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=Figtree:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=3">
+  <noscript><style>.reveal{opacity:1 !important;transform:none !important;}</style></noscript>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <script src="motion.js"></script>
+  <script src="https://js.stripe.com/v3/"></script>
+
+  <style>
+    .wk-shell {
+      max-width: var(--shell-max);
+      margin: 0 auto;
+      padding: clamp(1.25rem, 3vw, 2.5rem) var(--gutter) clamp(4rem, 7vw, 6rem);
+    }
+
+    .wk-closed-banner {
+      max-width: 1040px;
+      margin: 0 auto 1.25rem;
+      background: #FDF3DF;
+      border: 1.5px solid rgba(138, 83, 0, 0.28);
+      color: #6E4200;
+      border-radius: 16px;
+      padding: 0.78rem 1rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      box-shadow: 0 2px 10px rgba(138, 83, 0, 0.08);
+    }
+    .wk-closed-banner button {
+      background: transparent;
+      border: none;
+      color: inherit;
+      font-size: 1.15rem;
+      line-height: 1;
+      padding: 0.15rem 0.35rem;
+      cursor: pointer;
+      opacity: 0.75;
+    }
+    .wk-closed-banner button:hover { opacity: 1; }
+
+    .wk-sale-switcher {
+      max-width: 1040px;
+      margin: 0 auto 1.45rem;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 20px;
+      padding: 0.75rem 0.9rem;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .wk-sale-switcher-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.75rem;
+    }
+    .wk-sale-switcher-label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--forest);
+    }
+    .wk-sale-switcher-note {
+      font-size: 0.74rem;
+      color: var(--color-text-muted);
+      font-weight: 500;
+    }
+    .wk-sale-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+    }
+    .wk-sale-tab {
+      flex: 1 1 210px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      text-align: left;
+      padding: 0.65rem 0.9rem;
+      border-radius: 14px;
+      border: 1.5px solid var(--hairline);
+      background: #FAF6EC;
+      color: var(--forest);
+      cursor: pointer;
+      transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+    }
+    .wk-sale-tab:hover {
+      border-color: var(--forest);
+      background: #F3EDE0;
+    }
+    .wk-sale-tab.active {
+      background: var(--forest);
+      border-color: var(--forest);
+      color: #FAF6EC;
+      box-shadow: 0 4px 14px rgba(30, 70, 54, 0.22);
+    }
+    .wk-sale-tab-left {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      min-width: 0;
+    }
+    .wk-sale-tab-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #1B7A43;
+    }
+    .wk-sale-tab.active .wk-sale-tab-dot {
+      background: #8CF0B2;
+    }
+    .wk-sale-tab-dot.closed {
+      background: #A7443B;
+    }
+    .wk-sale-tab.active .wk-sale-tab-dot.closed {
+      background: #F7B7B0;
+    }
+    .wk-sale-tab-title {
+      font-weight: 700;
+      font-size: 0.88rem;
+      line-height: 1.2;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .wk-sale-tab-meta {
+      font-size: 0.74rem;
+      font-weight: 600;
+      opacity: 0.84;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    @media (max-width: 600px) {
+      .wk-sale-switcher { padding: 0.65rem 0.75rem; border-radius: 16px; }
+      .wk-sale-tab { flex: 1 1 100%; padding: 0.6rem 0.8rem; }
+      .wk-sale-tab-title { white-space: normal; }
+    }
+
+    .wk-hero {
+      text-align: center;
+      max-width: 760px;
+      margin: 0 auto 2.25rem;
+    }
+
+    .wk-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.42rem 0.95rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      background: #E8EFEA;
+      color: var(--forest);
+      border: 1px solid rgba(30, 70, 54, 0.16);
+      margin-bottom: 0.9rem;
+    }
+    .wk-status-pill.is-live { background: #E3F3EA; color: #165B33; border-color: rgba(22, 91, 51, 0.24); }
+    .wk-status-pill.is-soon { background: #FDF3DF; color: #8A5300; border-color: rgba(138, 83, 0, 0.22); }
+    .wk-status-pill.is-closed { background: #F8E8E6; color: #8D2B22; border-color: rgba(141, 43, 34, 0.22); }
+
+    .wk-live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+    }
+
+    .wk-title {
+      font-family: var(--font-serif);
+      font-size: clamp(2.1rem, 4.4vw, 3.35rem);
+      font-weight: 500;
+      line-height: 1.06;
+      color: var(--forest);
+      margin: 0;
+    }
+
+    .wk-subtitle {
+      margin: 0.85rem auto 0;
+      color: var(--color-text-muted);
+      font-size: clamp(0.98rem, 1.35vw, 1.08rem);
+      line-height: 1.65;
+      max-width: 60ch;
+    }
+
+    .wk-hero-photo {
+      position: relative;
+      margin: 0 auto 1.4rem;
+      width: 100%;
+      max-width: 1040px;
+      aspect-ratio: 16 / 9;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-card);
+      background: #4A3321;
+    }
+    .wk-hero-photo img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
+    }
+    .wk-hero-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to top,
+        rgba(22, 16, 12, 0.78) 0%,
+        rgba(22, 16, 12, 0.30) 42%,
+        rgba(22, 16, 12, 0.04) 100%
+      );
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: flex-start;
+      text-align: left;
+      padding: clamp(1.1rem, 3vw, 2.2rem);
+      pointer-events: none;
+    }
+    .wk-hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.34rem 0.85rem;
+      border-radius: 999px;
+      background: rgba(250, 246, 236, 0.94);
+      color: var(--forest);
+      font-size: clamp(0.68rem, 1.1vw, 0.76rem);
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+    }
+    .wk-hero-banner-title {
+      margin: 0.45rem 0 0;
+      font-family: var(--font-serif);
+      font-size: clamp(1.55rem, 3.8vw, 2.85rem);
+      font-weight: 600;
+      line-height: 1.05;
+      color: #FAF6EC;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55);
+      letter-spacing: -0.01em;
+    }
+    @media (min-width: 760px) {
+      .wk-hero { max-width: 1060px; }
+    }
+
+    .wk-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.65rem 1.25rem;
+      margin-top: 1.25rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--forest-soft);
+    }
+
+    .wk-meta-chip {
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 999px;
+      padding: 0.45rem 0.95rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .wk-countdown {
+      font-variant-numeric: tabular-nums;
+      color: var(--forest);
+      font-weight: 700;
+    }
+
+    .wk-items-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+      gap: 1.35rem;
+      margin-bottom: 2.5rem;
+    }
+
+    .wk-card {
+      background: var(--color-white);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-widget);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-card);
+      transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+    }
+    .wk-card.in-cart {
+      border-color: var(--forest);
+      box-shadow: 0 0 0 2px var(--forest), var(--shadow-card);
+    }
+    .wk-card.is-soldout {
+      opacity: 0.72;
+    }
+
+    .wk-card-media {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      background: #F4EDE2;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wk-card-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .wk-stock-badge {
+      position: absolute;
+      top: 0.75rem;
+      left: 0.75rem;
+      padding: 0.3rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      background: rgba(250, 246, 236, 0.94);
+      color: var(--forest);
+      border: 1px solid rgba(30, 70, 54, 0.14);
+    }
+    .wk-stock-badge.low { background: #FFF1DF; color: #944A00; }
+    .wk-stock-badge.out { background: #FBE7E5; color: #992A20; }
+
+    .wk-card-body {
+      padding: 1.15rem 1.2rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+    }
+    .wk-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .wk-card-title {
+      font-family: var(--font-serif);
+      font-size: 1.28rem;
+      font-weight: 600;
+      color: var(--forest);
+      margin: 0;
+      line-height: 1.2;
+    }
+    .wk-card-price-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      flex-shrink: 0;
+    }
+    .wk-card-price {
+      font-weight: 700;
+      font-size: 1.08rem;
+      color: var(--clay);
+      white-space: nowrap;
+      line-height: 1.15;
+    }
+    .wk-card-price-unit {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--forest-soft);
+      white-space: nowrap;
+      margin-top: 0.1rem;
+    }
+    .wk-card-unit {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--forest-soft);
+      margin-top: 0.2rem;
+    }
+    .wk-card-unit-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.45rem;
+    }
+    .wk-unit-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      background: var(--cream);
+      color: var(--forest);
+      border: 1px solid var(--hairline-strong);
+    }
+    .wk-unit-pill.primary {
+      background: #E6F0EA;
+      color: var(--forest);
+      border-color: rgba(30, 70, 54, 0.28);
+    }
+    .wk-unit-pill.cocoa {
+      background: #3B241A;
+      color: #FDF7EE;
+      border-color: #3B241A;
+    }
+    .wk-unit-pill.golden {
+      background: #FDF1CF;
+      color: #7A4B00;
+      border-color: #DFB55B;
+    }
+    .wk-unit-pill.strawberry {
+      background: #FCE4EC;
+      color: #9C224A;
+      border-color: #E8A1B7;
+    }
+    .wk-unit-pill.vanilla {
+      background: #FDF7E7;
+      color: #7A5416;
+      border-color: #DFC88E;
+    }
+    .wk-card-desc {
+      margin: 0.6rem 0 1rem;
+      font-size: 0.88rem;
+      line-height: 1.55;
+      color: var(--color-text-muted);
+      flex: 1;
+    }
+
+    .wk-stepper-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-top: 0.75rem;
+      border-top: 1px dashed var(--hairline);
+    }
+    .wk-limit-note {
+      font-size: 0.74rem;
+      color: var(--color-text-muted);
+      font-weight: 600;
+    }
+    .wk-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      background: var(--cream);
+      border: 1px solid var(--hairline-strong);
+      border-radius: 999px;
+      padding: 0.25rem 0.4rem;
+    }
+    .wk-step-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: none;
+      background: var(--color-white);
+      color: var(--forest);
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .wk-step-btn:hover:not(:disabled) {
+      background: var(--forest);
+      color: var(--cream);
+    }
+    .wk-step-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .wk-step-val {
+      min-width: 1.5rem;
+      text-align: center;
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--color-text-cocoa);
+    }
+    .wk-add-btn {
+      padding: 0.44rem 0.95rem;
+      border-radius: 999px;
+      border: 1.5px solid var(--forest);
+      background: var(--forest);
+      color: var(--cream);
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .wk-add-btn:hover:not(:disabled) {
+      background: #163629;
+      border-color: #163629;
+    }
+    .wk-add-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .wk-cart-strip {
+      margin-top: 0.6rem;
+      padding: 0.45rem 0.7rem;
+      border-radius: 10px;
+      background: #EEF7F0;
+      border: 1px solid rgba(22, 91, 51, 0.2);
+      color: #165B33;
+      font-size: 0.78rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .wk-summary-item-unit {
+      color: var(--color-text-muted);
+      font-size: 0.82rem;
+      font-weight: 500;
+    }
+
+    /* Checkout Card */
+    .wk-checkout-card {
+      max-width: 740px;
+      margin: 0 auto;
+      background: var(--color-white);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-widget-lg);
+      padding: clamp(1.35rem, 3.5vw, 2.25rem);
+      box-shadow: var(--shadow-card);
+    }
+    .wk-section-label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--forest-soft);
+      margin: 0 0 0.75rem;
+    }
+
+    .wk-fulfill-tabs {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 0.65rem;
+      margin-bottom: 1.15rem;
+    }
+    .wk-fulfill-tab {
+      border: 1.5px solid var(--hairline-strong);
+      background: var(--cream);
+      border-radius: 14px;
+      padding: 0.85rem 0.9rem;
+      text-align: left;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      font-family: var(--font-sans);
+    }
+    .wk-fulfill-tab.active {
+      border-color: var(--forest);
+      background: #EDF4EF;
+      box-shadow: 0 0 0 1px var(--forest);
+    }
+    .wk-fulfill-tab:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .wk-fulfill-tab-title {
+      display: block;
+      font-weight: 700;
+      font-size: 0.92rem;
+      color: var(--forest);
+    }
+    .wk-fulfill-tab-sub {
+      display: block;
+      font-size: 0.76rem;
+      color: var(--color-text-muted);
+      margin-top: 0.2rem;
+    }
+
+    .wk-waves-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 0.65rem;
+      margin-bottom: 0.85rem;
+    }
+    .wk-wave-btn {
+      border: 1.5px solid var(--hairline-strong);
+      background: var(--color-white);
+      border-radius: 12px;
+      padding: 0.75rem 0.9rem;
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      transition: all 0.18s ease;
+    }
+    .wk-wave-btn.active {
+      border-color: var(--forest);
+      background: var(--forest);
+      color: var(--cream);
+    }
+    .wk-wave-btn.active .wk-wave-spots { color: rgba(250, 246, 236, 0.85); }
+    .wk-wave-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .wk-wave-time { display: block; font-weight: 700; font-size: 0.88rem; }
+    .wk-wave-spots { display: block; font-size: 0.75rem; color: var(--color-text-muted); margin-top: 0.2rem; }
+
+    .wk-info-box {
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 0.85rem 1rem;
+      font-size: 0.85rem;
+      color: var(--color-text-cocoa);
+      line-height: 1.5;
+      margin-bottom: 1.25rem;
+    }
+    .wk-info-box.ok { background: #EEF7F0; border-color: rgba(30, 70, 54, 0.22); }
+    .wk-info-box.warn { background: #FFF5E6; border-color: rgba(180, 100, 0, 0.26); color: #7C4100; }
+    .wk-info-box.err { background: #FDECEB; border-color: rgba(175, 45, 35, 0.26); color: #8B241B; }
+
+    .wk-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.9rem;
+      margin-bottom: 1rem;
+    }
+    .wk-field label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--forest);
+      margin-bottom: 0.35rem;
+    }
+    .wk-field input, .wk-field textarea {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1.5px solid var(--hairline-strong);
+      border-radius: 10px;
+      padding: 0.7rem 0.85rem;
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      background: var(--cream);
+      color: var(--color-text-cocoa);
+    }
+    .wk-field input:focus, .wk-field textarea:focus {
+      outline: none;
+      border-color: var(--forest);
+      background: var(--color-white);
+    }
+
+    .wk-summary-box {
+      border-top: 1px dashed var(--hairline-strong);
+      border-bottom: 1px dashed var(--hairline-strong);
+      padding: 0.9rem 0;
+      margin: 1rem 0 1.2rem;
+    }
+    .wk-summary-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.9rem;
+      color: var(--color-text-cocoa);
+      padding: 0.22rem 0;
+    }
+    .wk-summary-row.total {
+      font-size: 1.12rem;
+      font-weight: 700;
+      color: var(--forest);
+      padding-top: 0.45rem;
+      margin-top: 0.35rem;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .wk-state-card {
+      max-width: 620px;
+      margin: 0 auto 2.5rem;
+      background: var(--color-white);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-widget-lg);
+      padding: clamp(1.5rem, 4vw, 2.5rem);
+      box-shadow: var(--shadow-card);
+      text-align: center;
+    }
+
+    .wk-quote-callout {
+      max-width: 740px;
+      margin: 2rem auto 0;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-widget);
+      padding: 1.35rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .wk-sticky-bar {
+      position: fixed;
+      bottom: 1.15rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 450;
+      background: var(--forest);
+      color: var(--cream);
+      border: none;
+      border-radius: 999px;
+      padding: 0.78rem 1.35rem;
+      display: none;
+      align-items: center;
+      gap: 0.85rem;
+      font-family: var(--font-sans);
+      font-weight: 700;
+      font-size: 0.9rem;
+      box-shadow: 0 12px 32px rgba(30, 70, 54, 0.35);
+      cursor: pointer;
+    }
+    .wk-sticky-bar.visible { display: inline-flex; }
+
+    .wk-error-msg {
+      background: #FDECEB;
+      color: #8B241B;
+      border-radius: 10px;
+      padding: 0.7rem 0.9rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+      display: none;
+    }
+
+    /* Reuse payment panel layout */
+    .payment-tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .payment-tab {
+      flex: 1; min-width: 140px; padding: 0.7rem 1rem; border-radius: 999px;
+      border: 1.5px solid var(--hairline-strong); background: var(--cream);
+      color: var(--forest); font-weight: 700; cursor: pointer; font-family: var(--font-sans);
+    }
+    .payment-tab.active { background: var(--forest); color: var(--cream); border-color: var(--forest); }
+    .payment-panel { display: none; }
+    .payment-panel.active { display: block; }
+    .payment-error { color: #9A2920; font-size: 0.86rem; font-weight: 600; margin-top: 0.6rem; }
+
+    /* Real customer reviews (hidden when 0 published) */
+    .wk-reviews {
+      max-width: 1040px;
+      margin: 0 auto 2rem;
+    }
+    .wk-reviews-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.85rem;
+    }
+    .wk-reviews-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1rem;
+    }
+    .wk-review-card {
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 1.05rem 1.15rem;
+      margin: 0;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.65rem;
+    }
+    .wk-review-quote {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 0.98rem;
+      line-height: 1.5;
+      color: var(--color-text-cocoa);
+    }
+    .wk-review-meta {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--forest);
+    }
+    .wk-review-meta span {
+      font-weight: 500;
+      color: var(--color-text-muted);
+    }
+
+    /* Checkout marketing consent + confirmation quick opt-in */
+    .wk-optin-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.6rem;
+      margin-top: 0.9rem;
+      padding: 0.75rem 0.9rem;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    .wk-optin-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      margin-top: 2px;
+      flex-shrink: 0;
+      accent-color: var(--forest);
+      cursor: pointer;
+    }
+    .wk-optin-row span {
+      font-size: 0.84rem;
+      line-height: 1.45;
+      color: var(--color-text-cocoa);
+    }
+    .wk-confirm-optin {
+      margin: 1.25rem auto 0;
+      max-width: 460px;
+      padding: 0.95rem 1.1rem;
+      border-radius: 16px;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      text-align: center;
+    }
+    .wk-confirm-optin.ok {
+      background: #EEF7F0;
+      border-color: rgba(30, 70, 54, 0.22);
+      color: #165B33;
+      font-weight: 600;
+      font-size: 0.88rem;
+    }
+
+    /* ========================================================================
+       SEASONAL DROP THEMES (Christmas Celebration & New Year's 2027)
+       WCAG AA contrast >= 4.5:1, compositor-only one-shot entrance, Forced Colors safe
+       ======================================================================== */
+    @keyframes wkThemeRise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .wk-theme-ribbon {
+      max-width: 1040px;
+      margin: 0 auto 1.25rem;
+      border-radius: 999px;
+      padding: 0.56rem 1.2rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      text-align: center;
+      font-size: clamp(0.7rem, 1.15vw, 0.78rem);
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      border: 1.5px solid transparent;
+    }
+    .wk-theme-ribbon svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 520px) {
+      .wk-theme-ribbon {
+        border-radius: 16px;
+        padding: 0.55rem 0.9rem;
+        letter-spacing: 0.09em;
+        line-height: 1.35;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .wk-theme-ribbon,
+      .wk-nye-hero {
+        animation: wkThemeRise 0.45s cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+      }
+    }
+
+    /* ── Christmas Celebration Theme (Nochebuena & Evergreen Panadería) ── */
+    body[data-wk-theme="christmas"] {
+      --forest: #153A2B;
+      --forest-deep: #0F2B1F;
+      --forest-soft: #3D5F4F;
+      --clay: #9E2228;
+      --clay-deep: #7F191E;
+      --cream: #FBF7EF;
+      --paper: #FFFDF9;
+      background-color: #FBF7EF;
+      background-image:
+        radial-gradient(ellipse 85% 420px at 50% 0%, rgba(182, 134, 44, 0.11), transparent 72%),
+        radial-gradient(circle at 12% 18%, rgba(158, 34, 40, 0.045), transparent 36%),
+        radial-gradient(circle at 88% 14%, rgba(21, 58, 43, 0.055), transparent 38%);
+    }
+    body[data-wk-theme="christmas"] .wk-theme-ribbon {
+      background: linear-gradient(90deg, #123326 0%, #1B4835 50%, #123326 100%);
+      color: #F5DC9B;
+      border-color: rgba(182, 134, 44, 0.7);
+      box-shadow: 0 6px 20px rgba(15, 43, 31, 0.16), inset 0 0 0 1px rgba(245, 220, 155, 0.16);
+    }
+    body[data-wk-theme="christmas"] .wk-hero-photo {
+      border: 2px solid rgba(182, 134, 44, 0.62);
+      box-shadow: 0 18px 42px rgba(21, 58, 43, 0.18), 0 0 0 4px rgba(182, 134, 44, 0.1);
+    }
+    body[data-wk-theme="christmas"] .wk-hero-photo::after {
+      content: "";
+      position: absolute;
+      inset: 10px;
+      border-radius: 14px;
+      border: 1px solid rgba(245, 220, 155, 0.36);
+      pointer-events: none;
+    }
+    body[data-wk-theme="christmas"] .wk-hero-kicker {
+      background: #9E2228;
+      color: #FFFDF7;
+      border: 1px solid rgba(245, 220, 155, 0.55);
+    }
+    body[data-wk-theme="christmas"] .wk-status-pill.is-live {
+      background: #FDF1F0;
+      color: #8F1D23;
+      border-color: rgba(158, 34, 40, 0.3);
+    }
+    body[data-wk-theme="christmas"] .wk-meta-chip {
+      background: #FFFDF9;
+      border-color: rgba(182, 134, 44, 0.36);
+    }
+    body[data-wk-theme="christmas"] .wk-card {
+      background: #FFFDF9;
+      border-color: rgba(182, 134, 44, 0.28);
+    }
+    body[data-wk-theme="christmas"] .wk-card.in-cart {
+      border-color: #9E2228;
+      box-shadow: 0 0 0 2px #9E2228, 0 10px 26px rgba(158, 34, 40, 0.14);
+    }
+    body[data-wk-theme="christmas"] .wk-unit-pill.primary {
+      background: #EAF2EC;
+      color: #153A2B;
+      border-color: rgba(21, 58, 43, 0.28);
+    }
+    body[data-wk-theme="christmas"] .wk-add-btn {
+      background: #153A2B;
+      border-color: #153A2B;
+    }
+    body[data-wk-theme="christmas"] .wk-add-btn:hover:not(:disabled) {
+      background: #9E2228;
+      border-color: #9E2228;
+    }
+    body[data-wk-theme="christmas"] .wk-checkout-card {
+      border-top: 4px solid #9E2228;
+      border-color: rgba(182, 134, 44, 0.35);
+      border-top-color: #9E2228;
+    }
+    body[data-wk-theme="christmas"] .wk-sticky-bar {
+      background: linear-gradient(135deg, #153A2B, #1D4D39);
+      border: 1.5px solid rgba(245, 220, 155, 0.55);
+    }
+
+    /* ── New Year's Celebration Theme (Midnight Champagne & Art-Deco 2027) ── */
+    body[data-wk-theme="new_year"] {
+      --forest: #14213D;
+      --forest-deep: #0C1528;
+      --forest-soft: #3D4E70;
+      --clay: #8A6110;
+      --clay-deep: #6D4B09;
+      --cream: #F7F4EC;
+      --paper: #FFFDF8;
+      --hairline: rgba(20, 33, 61, 0.15);
+      --hairline-strong: rgba(20, 33, 61, 0.3);
+      --color-text-cocoa: #19243B;
+      --color-text-muted: #4A5770;
+      background-color: #F7F4EC;
+      background-image:
+        radial-gradient(ellipse 90% 440px at 50% 0%, rgba(216, 177, 83, 0.16), transparent 72%),
+        radial-gradient(circle at 15% 15%, rgba(20, 33, 61, 0.055), transparent 36%),
+        radial-gradient(circle at 86% 16%, rgba(216, 177, 83, 0.11), transparent 38%);
+    }
+    body[data-wk-theme="new_year"] .wk-theme-ribbon {
+      background: linear-gradient(90deg, #0B1426 0%, #17284A 50%, #0B1426 100%);
+      color: #F3D487;
+      border-color: rgba(216, 177, 83, 0.78);
+      box-shadow: 0 8px 24px rgba(11, 20, 38, 0.22), inset 0 0 0 1px rgba(243, 212, 135, 0.2);
+    }
+    .wk-nye-hero {
+      position: relative;
+      margin: 0 auto 1.5rem;
+      width: 100%;
+      max-width: 1040px;
+      border-radius: 22px;
+      overflow: hidden;
+      padding: clamp(2rem, 5.5vw, 3.6rem) clamp(1.35rem, 4vw, 3rem);
+      background: radial-gradient(circle at 50% 0%, #203765 0%, #111F3B 52%, #0A1324 100%);
+      border: 2px solid rgba(216, 177, 83, 0.72);
+      box-shadow: 0 20px 48px rgba(10, 19, 36, 0.26), 0 0 0 4px rgba(216, 177, 83, 0.12);
+      color: #FAF6EC;
+      text-align: center;
+    }
+    .wk-nye-hero::after {
+      content: "";
+      position: absolute;
+      inset: 11px;
+      border-radius: 14px;
+      border: 1px solid rgba(236, 201, 116, 0.38);
+      pointer-events: none;
+    }
+    .wk-nye-bg-art {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0.42;
+    }
+    .wk-nye-hero-inner {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.65rem;
+    }
+    .wk-nye-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.36rem 1rem;
+      border-radius: 999px;
+      background: rgba(236, 201, 116, 0.14);
+      border: 1px solid rgba(236, 201, 116, 0.62);
+      color: #F4D88F;
+      font-size: clamp(0.68rem, 1.15vw, 0.78rem);
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+    .wk-nye-year {
+      font-family: var(--font-serif);
+      font-size: clamp(2.4rem, 6vw, 4.1rem);
+      font-weight: 600;
+      line-height: 0.98;
+      letter-spacing: 0.04em;
+      color: #F6DE9B;
+      margin: 0.15rem 0 0;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+    }
+    .wk-nye-title {
+      font-family: var(--font-serif);
+      font-size: clamp(1.35rem, 2.8vw, 2.15rem);
+      font-weight: 500;
+      line-height: 1.15;
+      color: #FAF6EC;
+      margin: 0;
+    }
+    .wk-nye-sub {
+      font-size: clamp(0.86rem, 1.25vw, 0.96rem);
+      color: #E2D5B5;
+      margin: 0.1rem 0 0;
+      font-weight: 500;
+    }
+    body[data-wk-theme="new_year"] .wk-status-pill.is-live {
+      background: #14213D;
+      color: #F5DC9B;
+      border-color: rgba(216, 177, 83, 0.65);
+    }
+    body[data-wk-theme="new_year"] .wk-meta-chip {
+      background: #FFFDF8;
+      border-color: rgba(216, 177, 83, 0.5);
+      color: #14213D;
+    }
+    body[data-wk-theme="new_year"] .wk-card {
+      background: #FFFFFF;
+      border-color: rgba(216, 177, 83, 0.36);
+    }
+    body[data-wk-theme="new_year"] .wk-card.in-cart {
+      border-color: #B58724;
+      box-shadow: 0 0 0 2px #B58724, 0 10px 26px rgba(20, 33, 61, 0.14);
+    }
+    body[data-wk-theme="new_year"] .wk-unit-pill.primary {
+      background: #FAF2DA;
+      color: #5E4108;
+      border-color: rgba(181, 135, 36, 0.5);
+    }
+    body[data-wk-theme="new_year"] .wk-cart-strip {
+      background: #F4F6FA;
+      border-color: rgba(20, 33, 61, 0.24);
+      color: #14213D;
+    }
+    body[data-wk-theme="new_year"] .wk-add-btn {
+      background: #14213D;
+      border-color: #14213D;
+      color: #FAF6EC;
+    }
+    body[data-wk-theme="new_year"] .wk-add-btn:hover:not(:disabled) {
+      background: #8A6110;
+      border-color: #8A6110;
+    }
+    body[data-wk-theme="new_year"] .wk-checkout-card {
+      border-color: rgba(216, 177, 83, 0.42);
+      border-top: 4px solid #14213D;
+    }
+    body[data-wk-theme="new_year"] .wk-fulfill-tab.active {
+      border-color: #14213D;
+      background: #EFF3FA;
+      box-shadow: 0 0 0 1px #14213D;
+    }
+    body[data-wk-theme="new_year"] .wk-sticky-bar {
+      background: #0F1A2E;
+      color: #F6DE9B;
+      border: 1.5px solid rgba(216, 177, 83, 0.7);
+    }
+
+    /* ── Cookie Box Drop Week (locked Gift Box Builder mockup v2) ── */
+    .wk-hero-gradient {
+      background: linear-gradient(135deg, #8E2C3B 0%, #5B3A29 100%);
+      border-radius: 18px;
+      padding: 34px 20px;
+      text-align: center;
+      margin: 0 auto 1.25rem;
+      max-width: 1040px;
+      box-shadow: 0 16px 36px rgba(91, 58, 41, 0.22);
+    }
+    .wk-hero-gradient h1 {
+      margin: 0 0 6px;
+      font-family: var(--font-serif);
+      font-size: clamp(24px, 3.6vw, 34px);
+      font-weight: 800;
+      color: #FFF8EE;
+      letter-spacing: 0.02em;
+      line-height: 1.12;
+    }
+    .wk-hero-gradient p {
+      margin: 0 0 14px;
+      font-size: clamp(13px, 1.5vw, 15px);
+      color: #F0DDB8;
+      line-height: 1.45;
+    }
+    .wk-hero-gradient-badge {
+      display: inline-block;
+      background: #C9A227;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 14px;
+      border-radius: 99px;
+      letter-spacing: 0.03em;
+    }
+    .wk-items-grid.is-cookie-box-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 720px) {
+      .wk-items-grid.is-cookie-box-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .wk-box-card {
+      background: #FFFFFF;
+      border: 2px solid #E4D5BC;
+      border-radius: 14px;
+      padding: 18px 16px 16px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      box-shadow: 0 4px 16px rgba(58, 46, 37, 0.06);
+    }
+    .wk-box-card.pop {
+      border-color: #C9A227;
+      box-shadow: 0 4px 18px rgba(201, 162, 39, 0.22);
+    }
+    .wk-box-card.is-soldout {
+      opacity: 0.72;
+    }
+    .wk-box-ribbon {
+      position: absolute;
+      top: -11px;
+      right: 14px;
+      background: #C9A227;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: 99px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .wk-box-name-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wk-box-name {
+      font-size: 17px;
+      font-weight: 800;
+      color: #5B3A29;
+      margin: 0;
+    }
+    .wk-box-incart-pill {
+      font-size: 11px;
+      font-weight: 700;
+      background: #EAF0E9;
+      color: #1F3D2E;
+      border: 1px solid rgba(31, 61, 46, 0.24);
+      padding: 2px 8px;
+      border-radius: 99px;
+    }
+    .wk-box-price {
+      font-size: 25px;
+      font-weight: 800;
+      color: #8E2C3B;
+      margin: 3px 0 4px;
+      line-height: 1.1;
+    }
+    .wk-box-sub {
+      font-size: 12px;
+      color: #8A7358;
+      margin-bottom: 12px;
+    }
+    .wk-box-tokens {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .wk-box-token {
+      border-radius: 11px;
+      padding: 9px 4px 7px;
+      text-align: center;
+      border: 2px dashed #D8C6A8;
+      background: #FBF4E8;
+      position: relative;
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+    }
+    .wk-box-token:hover:not(.disabled) {
+      border-color: #B89B6E;
+    }
+    .wk-box-token.sel {
+      border: 2px solid #1F3D2E;
+      background: #EAF0E9;
+    }
+    .wk-box-token.disabled {
+      cursor: not-allowed;
+      opacity: 0.65;
+    }
+    .wk-box-dot {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      margin: 0 auto 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      box-shadow: inset 0 -3px 4px rgba(0, 0, 0, 0.18);
+      overflow: hidden;
+    }
+    .wk-box-dot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .wk-box-token-nm {
+      font-size: 10.5px;
+      color: #5B3A29;
+      font-weight: 600;
+      line-height: 1.2;
+      min-height: 25px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wk-box-countbadge {
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      min-width: 22px;
+      height: 22px;
+      border-radius: 99px;
+      background: #1F3D2E;
+      color: #fff;
+      font-size: 11px;
+      line-height: 18px;
+      font-weight: 800;
+      border: 2px solid #FDF6EC;
+      padding: 0 5px;
+    }
+    .wk-box-stepper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      margin-top: 4px;
+    }
+    .wk-box-sbtn {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #1F3D2E;
+      color: #fff;
+      border: none;
+      padding: 0;
+      font-size: 14px;
+      line-height: 22px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wk-box-sbtn.minus {
+      background: #fff;
+      color: #1F3D2E;
+      border: 1.5px solid #1F3D2E;
+      line-height: 19px;
+    }
+    .wk-box-sbtn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .wk-box-scount {
+      font-size: 13px;
+      font-weight: 800;
+      color: #1F3D2E;
+      min-width: 14px;
+      text-align: center;
+    }
+    .wk-box-shint {
+      margin-top: 4px;
+      font-size: 14px;
+      color: #C4B08E;
+      font-weight: 700;
+      height: 22px;
+      line-height: 22px;
+    }
+    .wk-box-progress {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+      font-size: 12px;
+      color: #6B5744;
+      font-weight: 600;
+    }
+    .wk-box-pdot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #E4D5BC;
+      display: inline-block;
+    }
+    .wk-box-pdot.on {
+      background: #1F3D2E;
+    }
+    .wk-box-btnrow {
+      margin-top: 12px;
+      display: flex;
+    }
+    .wk-box-cta {
+      display: inline-block;
+      background: #8E2C3B;
+      color: #fff;
+      border: none;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 10px 16px;
+      border-radius: 99px;
+      text-align: center;
+      flex: 1;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.12s ease;
+    }
+    .wk-box-cta.gold {
+      background: #C9A227;
+    }
+    .wk-box-cta:hover:not(:disabled) {
+      filter: brightness(0.95);
+    }
+    .wk-box-cta:disabled,
+    .wk-box-cta.dim {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .wk-pack-strip {
+      grid-column: 1 / -1;
+      background: #FFFFFF;
+      border: 2px solid #E4D5BC;
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      text-align: left;
+      box-shadow: 0 4px 16px rgba(58, 46, 37, 0.05);
+    }
+    .wk-pack-strip.is-soldout {
+      opacity: 0.72;
+    }
+    .wk-pack-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: #5B3A29;
+    }
+    .wk-pack-sub {
+      font-size: 12px;
+      color: #8A7358;
+      margin-top: 2px;
+    }
+    .wk-pack-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .wk-pack-pill {
+      font-size: 12px;
+      border: 1.5px solid #D8C6A8;
+      border-radius: 99px;
+      padding: 5px 12px;
+      color: #6B5744;
+      background: #FBF4E8;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .wk-pack-pill.on {
+      background: #1F3D2E;
+      color: #fff;
+      border-color: #1F3D2E;
+    }
+    .wk-pack-add-btn {
+      background: transparent;
+      border: 2px solid #8E2C3B;
+      color: #8E2C3B;
+      border-radius: 99px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .wk-pack-add-btn:hover:not(:disabled) {
+      background: #8E2C3B;
+      color: #fff;
+    }
+    .wk-pack-add-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .wk-box-steps {
+      display: flex;
+      gap: 10px;
+      margin: 0 0 2rem;
+    }
+    .wk-box-step {
+      flex: 1;
+      background: #F6EDDD;
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 12px;
+      color: #6B5744;
+      text-align: center;
+      line-height: 1.4;
+    }
+    .wk-box-step b {
+      display: block;
+      color: #5B3A29;
+      font-size: 13px;
+      margin-bottom: 2px;
+    }
+    @media (max-width: 600px) {
+      .wk-box-steps {
+        flex-direction: column;
+      }
+      .wk-box-tokens {
+        gap: 7px;
+      }
+    }
+    .wk-summary-line-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      min-width: 0;
+    }
+    .wk-summary-remove {
+      background: none;
+      border: none;
+      color: #8E2C3B;
+      font-weight: 800;
+      cursor: pointer;
+      padding: 0 4px;
+      font-size: 13px;
+      line-height: 1.3;
+      flex-shrink: 0;
+    }
+    .wk-summary-breakdown {
+      display: block;
+      font-size: 0.8em;
+      color: var(--color-text-muted);
+      margin-top: 2px;
+    }
+
+    @media (forced-colors: active) {
+      .wk-theme-ribbon,
+      .wk-nye-hero,
+      .wk-hero-photo,
+      .wk-card,
+      .wk-checkout-card {
+        border: 2px solid CanvasText !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link lang-fade" data-es="Saltar al contenido" data-en="Skip to main content">Skip to main content</a>
+
+  <!-- Mobile Header -->
+  <header class="mobile-header" id="mobile-header" style="display:none;">
+    <div class="mobile-brand">
+      <a href="index.html" aria-label="Muy Rico Home">
+        <img class="mobile-brand-logo" src="muy_rico_logo_transparent.webp" alt="Muy Rico" width="1408" height="768" loading="eager"/>
+      </a>
+    </div>
+    <div class="mobile-actions">
+      <a href="quote.html" class="mobile-order-btn">
+        <span class="lang-fade" data-es="Cotizar Pastel" data-en="Cake Quote">Cake Quote</span>
+      </a>
+      <button class="hamburger-btn" id="hamburger-btn" aria-label="Toggle navigation" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Nav Drawer -->
+  <div class="mobile-nav-drawer" id="mobile-nav-drawer" role="navigation" aria-label="Mobile navigation" style="display:none;">
+    <div class="mobile-nav-links">
+      <a href="index.html" data-es="Nuestra Casa" data-en="Our Home">Our Home</a>
+      <a href="weekly.html" class="active" data-es="Menú Semanal" data-en="Weekly Drop">Weekly Drop</a>
+      <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
+      <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
+      <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
+    </div>
+    <div class="mobile-nav-bottom">
+      <div class="mobile-lang-switch" role="tablist" aria-label="Select language">
+        <button onclick="setLang('es')" role="tab" aria-selected="false" id="mobile-btn-es">ES</button>
+        <button onclick="setLang('en')" role="tab" aria-selected="true" id="mobile-btn-en">EN</button>
+      </div>
+      <a href="/admin/" class="owner-login-link" aria-label="Owner dashboard login">
+        <span data-es="Acceso Propietario" data-en="Owner Access">Owner Access</span>
+      </a>
+    </div>
+  </div>
+
+  <div class="site-shell">
+    <!-- Masthead (desktop) -->
+    <header class="masthead">
+      <a href="index.html" class="masthead-brand" aria-label="Muy Rico Home">
+        <img src="muy_rico_logo_transparent.webp" alt="Muy Rico" width="1408" height="768" loading="eager"/>
+        <span data-es="hecho con amor · Holland, MI" data-en="made with love · Holland, MI">made with love · Holland, MI</span>
+      </a>
+      <nav class="masthead-nav" aria-label="Primary">
+        <a href="index.html" data-es="Nuestra Casa" data-en="Our Home">Our Home</a>
+        <a href="weekly.html" class="active" data-es="Menú Semanal" data-en="Weekly Drop">Weekly Drop</a>
+        <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
+        <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+        <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
+        <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
+      </nav>
+      <div class="masthead-actions">
+        <div class="lang-switch" role="tablist" aria-label="Select language">
+          <button onclick="setLang('es')" role="tab" aria-selected="false" id="btn-es">ES</button>
+          <button class="active" onclick="setLang('en')" role="tab" aria-selected="true" id="btn-en">EN</button>
+        </div>
+        <a href="quote.html" class="btn btn-forest masthead-order"><span class="lang-fade" data-es="Cotizar Evento" data-en="Event Quote">Event Quote</span></a>
+      </div>
+    </header>
+
+    <main class="wk-shell" id="main-content" tabindex="-1">
+      <!-- Loading -->
+      <div id="wk-loading" class="wk-state-card">
+        <p style="margin:0;color:var(--color-text-muted);font-weight:600;" class="lang-fade"
+           data-es="Cargando el menú semanal..." data-en="Loading this week's bake drop...">
+          Loading this week's bake drop...
+        </p>
+      </div>
+
+      <!-- Seasonal Theme Ribbon (Christmas Celebration / New Year's 2027) -->
+      <div id="wk-theme-ribbon" class="wk-theme-ribbon" style="display:none;"></div>
+
+      <!-- Closed Flash Sale Fallback Notice -->
+      <div id="wk-closed-banner" class="wk-closed-banner" role="status" style="display:none;"></div>
+
+      <!-- Multi-Sale Switcher (shown only when 2+ live/selected sales exist) -->
+      <nav id="wk-sale-switcher" class="wk-sale-switcher" aria-label="Active sales" style="display:none;"></nav>
+
+      <!-- Hero -->
+      <section id="wk-hero" class="wk-hero" style="display:none;">
+        <div id="wk-hero-gradient" class="wk-hero-gradient" style="display:none;">
+          <h1 id="wk-hero-gradient-title"></h1>
+          <p id="wk-hero-gradient-sub"></p>
+          <span id="wk-hero-gradient-badge" class="wk-hero-gradient-badge"></span>
+        </div>
+        <div id="wk-nye-hero" class="wk-nye-hero" style="display:none;"></div>
+        <div id="wk-hero-photo" class="wk-hero-photo" style="display:none;">
+          <img
+            id="wk-hero-photo-img"
+            src="https://pub-71c703c51efd43de8dde4439bd02a8af.r2.dev/products/flash-2026-cupcake-day-hero.jpg"
+            alt="Muy Rico holiday cupcakes in a window box topped with buttercream frosting and red, green, and gold sprinkles"
+          />
+          <div class="wk-hero-scrim">
+            <span class="wk-hero-kicker" id="wk-hero-kicker" data-en="Today Only · Closes 9 PM" data-es="Solo Hoy · Cierra 9 PM">Today Only · Closes 9 PM</span>
+            <p class="wk-hero-banner-title" id="wk-hero-banner-title" data-en="National Cupcake Day Flash Sale" data-es="Venta Relámpago · Día del Cupcake">National Cupcake Day Flash Sale</p>
+          </div>
+        </div>
+        <div id="wk-status-pill" class="wk-status-pill">
+          <span class="wk-live-dot"></span>
+          <span id="wk-status-text">LIVE DROP</span>
+        </div>
+        <h1 id="wk-title" class="wk-title">Weekly Bake Drop</h1>
+        <p id="wk-subtitle" class="wk-subtitle"></p>
+        <div class="wk-meta-bar" id="wk-meta-bar"></div>
+      </section>
+
+      <!-- Live Drop Items -->
+      <section id="wk-items-section" style="display:none;">
+        <div id="wk-items-grid" class="wk-items-grid"></div>
+      </section>
+
+      <!-- Cookie Box 3-Step Strip (shown only for drops containing cookie_box items) -->
+      <section id="wk-box-steps" class="wk-box-steps" style="display:none;">
+        <div class="wk-box-step"><b data-en="1. Pick" data-es="1. Elige">1. Pick</b><span data-en="Tap flavors — repeats welcome" data-es="Toca los sabores — repetir está permitido">Tap flavors — repeats welcome</span></div>
+        <div class="wk-box-step"><b data-en="2. We Bake" data-es="2. Horneamos">2. We Bake</b><span data-en="Fresh the day before pickup" data-es="Fresco el día antes de la recogida">Fresh the day before pickup</span></div>
+        <div class="wk-box-step"><b data-en="3. Enjoy" data-es="3. Disfruta">3. Enjoy</b><span data-en="Holland pickup or door delivery" data-es="Recogida en Holland o entrega a domicilio">Holland pickup or door delivery</span></div>
+      </section>
+
+      <!-- Real Customer Reviews (hidden until published reviews exist in Dashboard) -->
+      <section id="wk-reviews-section" class="wk-reviews" style="display:none;">
+        <div class="wk-reviews-head">
+          <p class="wk-section-label" style="margin:0;" data-en="From Holland &amp; GR Neighbors" data-es="De Nuestros Vecinos en Holland y GR">From Holland &amp; GR Neighbors</p>
+        </div>
+        <div id="wk-reviews-grid" class="wk-reviews-grid"></div>
+      </section>
+
+      <!-- Live Checkout Card -->
+      <section id="wk-checkout-section" class="wk-checkout-card" style="display:none;">
+        <div id="wk-form-wrap">
+          <p id="wk-step1-label" class="wk-section-label" data-en="1. Choose Pickup or Delivery" data-es="1. Elige Recogida o Entrega">1. Choose Pickup or Delivery</p>
+          <div id="wk-fulfill-tabs" class="wk-fulfill-tabs"></div>
+
+          <!-- Pickup Waves -->
+          <div id="wk-panel-pickup">
+            <div id="wk-waves-grid" class="wk-waves-grid"></div>
+            <div id="wk-pickup-hint" class="wk-info-box"></div>
+          </div>
+
+          <!-- GR Meetup -->
+          <div id="wk-panel-meetup" style="display:none;">
+            <div id="wk-meetup-info" class="wk-info-box ok"></div>
+          </div>
+
+          <!-- Local Delivery -->
+          <div id="wk-panel-delivery" style="display:none;">
+            <div class="wk-form-grid">
+              <div class="wk-field">
+                <label for="wk-zip" data-en="Delivery ZIP Code (5 digits)" data-es="Código Postal (5 dígitos)">Delivery ZIP Code (5 digits)</label>
+                <input type="text" id="wk-zip" inputmode="numeric" maxlength="5" placeholder="49423" oninput="handleZipChange()" />
+              </div>
+              <div class="wk-field">
+                <label for="wk-address" data-en="Street Address &amp; Apt/Unit" data-es="Dirección y Depto/Casa">Street Address &amp; Apt/Unit</label>
+                <input type="text" id="wk-address" placeholder="123 Main St, Holland, MI" />
+              </div>
+            </div>
+            <div id="wk-delivery-zone-status" class="wk-info-box"></div>
+          </div>
+
+          <p class="wk-section-label" style="margin-top:1.25rem;" data-en="2. Your Details" data-es="2. Tus Datos">2. Your Details</p>
+          <form id="wk-order-form" onsubmit="return submitWeeklyOrder(event)">
+            <div class="wk-form-grid">
+              <div class="wk-field">
+                <label for="wk-name" data-en="Full Name *" data-es="Nombre Completo *">Full Name *</label>
+                <input type="text" id="wk-name" required autocomplete="name" />
+              </div>
+              <div class="wk-field">
+                <label for="wk-email" data-en="Email (for receipt &amp; address) *" data-es="Correo (recibo y dirección) *">Email (for receipt &amp; address) *</label>
+                <input type="email" id="wk-email" required autocomplete="email" />
+              </div>
+              <div class="wk-field">
+                <label for="wk-phone" data-en="Phone Number *" data-es="Teléfono *">Phone Number *</label>
+                <input type="tel" id="wk-phone" required autocomplete="tel" />
+              </div>
+            </div>
+            <div class="wk-field">
+              <label for="wk-notes" id="wk-notes-label" data-en="Order or Delivery Notes (optional)" data-es="Notas de pedido o entrega (opcional)">Order or Delivery Notes (optional)</label>
+              <textarea id="wk-notes" rows="2" placeholder="Gate code, allergy note, etc."></textarea>
+            </div>
+
+            <label class="wk-optin-row" for="wk-marketing-optin">
+              <input type="checkbox" id="wk-marketing-optin" />
+              <span class="lang-fade"
+                    data-es="Avísame por correo cuando abra el próximo menú semanal (opcional — cancela cuando quieras)"
+                    data-en="Email me first when the next Muy Rico bake drop opens (optional — unsubscribe anytime)">
+                Email me first when the next Muy Rico bake drop opens (optional — unsubscribe anytime)
+              </span>
+            </label>
+
+            <div class="wk-summary-box" id="wk-summary-box"></div>
+            <div class="wk-error-msg" id="wk-error-msg"></div>
+
+            <button type="submit" id="wk-submit-btn" class="btn btn-forest btn-xl" style="width:100%;">
+              <span data-en="Continue to Full Payment" data-es="Continuar al Pago Total">Continue to Full Payment</span>
+            </button>
+            <p style="text-align:center;font-size:0.78rem;color:var(--color-text-muted);margin:0.65rem 0 0;" class="lang-fade"
+               data-es="Pago completo requerido para apartar tu lote y horario de domingo."
+               data-en="Full payment is required to reserve your batch and Sunday wave.">
+              Full payment is required to reserve your batch and Sunday wave.
+            </p>
+          </form>
+        </div>
+
+        <!-- Step 3: Payment Element / PayPal -->
+        <div id="wk-payment-wrap" style="display:none;">
+          <h3 style="font-family:var(--font-serif);color:var(--forest);margin:0 0 0.35rem;" class="lang-fade"
+              data-es="Completa tu Pago" data-en="Complete Your Payment">Complete Your Payment</h3>
+          <p id="wk-payment-summary" style="margin:0 0 1rem;font-weight:700;color:var(--clay);"></p>
+          <p style="margin:0 0 1rem;font-size:0.84rem;color:var(--color-text-muted);" class="lang-fade"
+             data-es="Tu lote está apartado por 15 minutos mientras completas el pago."
+             data-en="Your batch and Sunday slot are held for 15 minutes while you complete payment.">
+            Your batch and Sunday slot are held for 15 minutes while you complete payment.
+          </p>
+
+          <div class="payment-tabs">
+            <button type="button" class="payment-tab active" data-method="card" onclick="switchPaymentTab('card')">
+              <span class="lang-fade" data-es="Tarjeta / Apple Pay" data-en="Card / Apple Pay">Card / Apple Pay</span>
+            </button>
+            <button type="button" class="payment-tab" data-method="paypal" onclick="switchPaymentTab('paypal')">
+              <span>PayPal / Venmo</span>
+            </button>
+          </div>
+
+          <div class="payment-panel active" id="panel-card">
+            <div id="stripe-payment-element"></div>
+            <button type="button" id="stripe-pay-btn" class="btn btn-coral btn-lg" style="width:100%;margin-top:1rem;" disabled>
+              <span class="lang-fade" data-es="Pagar Ahora" data-en="Pay Now">Pay Now</span>
+            </button>
+            <p id="stripe-error" class="payment-error" style="display:none;"></p>
+          </div>
+
+          <div class="payment-panel" id="panel-paypal">
+            <div id="paypal-button-container"></div>
+            <p id="paypal-error" class="payment-error" style="display:none;"></p>
+          </div>
+        </div>
+
+        <!-- Step 4: Confirmed -->
+        <div id="wk-confirm-wrap" style="display:none;text-align:center;">
+          <h3 id="wk-confirm-title" style="font-family:var(--font-serif);font-size:1.85rem;color:var(--forest);margin:0 0 0.5rem;">
+            Order Confirmed!
+          </h3>
+          <div id="wk-confirm-details" style="margin:1rem 0;line-height:1.65;"></div>
+          <div id="wk-confirm-optin" style="display:none;"></div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:0.75rem;margin-top:1.25rem;">
+            <button type="button" id="wk-ics-btn" class="btn btn-forest" onclick="downloadWeeklyIcs()">
+              <span class="lang-fade" data-es="Agregar al Calendario (.ics)" data-en="Add to Calendar (.ics)">Add to Calendar (.ics)</span>
+            </button>
+            <a href="index.html" class="btn btn-ghost">
+              <span class="lang-fade" data-es="Volver al Inicio" data-en="Back to Home">Back to Home</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Coming Soon / Closed / Waitlist State -->
+      <section id="wk-waitlist-section" class="wk-state-card" style="display:none;margin-top:2rem;">
+        <h2 id="wk-waitlist-heading" style="font-family:var(--font-serif);color:var(--forest);margin:0 0 0.5rem;">
+          Next Weekly Drop Opens Monday at 8 AM
+        </h2>
+        <p id="wk-waitlist-copy" style="color:var(--color-text-muted);margin:0 0 1.25rem;line-height:1.6;">
+          Leave your email to get notified when the next menu goes live — and tell us what you want us to bake next week!
+        </p>
+        <form id="wk-notify-form" onsubmit="return submitNotify(event)" style="text-align:left;max-width:440px;margin:0 auto;">
+          <div class="wk-field" style="margin-bottom:0.8rem;">
+            <label for="wk-sub-email" data-en="Email *" data-es="Correo *">Email *</label>
+            <input type="email" id="wk-sub-email" required placeholder="you@example.com" />
+          </div>
+          <div class="wk-field" style="margin-bottom:0.8rem;">
+            <label for="wk-sub-vote" data-en="What should we bake next week? (optional)" data-es="¿Qué quieres que horneemos la próxima semana? (opcional)">What should we bake next week? (optional)</label>
+            <input type="text" id="wk-sub-vote" placeholder="Conchas, bolillos, flour tortillas, cinnamon rolls..." />
+          </div>
+          <button type="submit" id="wk-sub-btn" class="btn btn-forest" style="width:100%;">
+            <span data-en="Notify Me for Next Drop" data-es="Avísame del Próximo Menú">Notify Me for Next Drop</span>
+          </button>
+          <p id="wk-sub-msg" style="margin:0.75rem 0 0;font-size:0.86rem;font-weight:600;text-align:center;"></p>
+        </form>
+      </section>
+
+      <!-- Custom Cakes / Cupcakes / Cake Pops Quote Callout -->
+      <section class="wk-quote-callout">
+        <div>
+          <strong style="color:var(--forest);font-family:var(--font-serif);font-size:1.15rem;" class="lang-fade"
+                  data-es="¿Buscas pastel personalizado, cupcakes o cake pops para un evento?"
+                  data-en="Need a custom cake, cupcakes, or cake pops for an event?">
+            Need a custom cake, cupcakes, or cake pops for an event?
+          </strong>
+          <p style="margin:0.25rem 0 0;font-size:0.86rem;color:var(--color-text-muted);" class="lang-fade"
+             data-es="Las cotizaciones para eventos están abiertas todos los días."
+             data-en="Custom event quotes are open every day.">
+            Custom event quotes are open every day.
+          </p>
+        </div>
+        <a href="quote.html" class="btn btn-coral">
+          <span class="lang-fade" data-es="Cotizar Evento →" data-en="Request a Quote →">Request a Quote →</span>
+        </a>
+      </section>
+    </main>
+
+    <button type="button" id="wk-sticky-bar" class="wk-sticky-bar" onclick="scrollToWeeklyCheckout()">
+      <span id="wk-sticky-text">0 items · $0.00</span>
+      <span class="lang-fade" data-es="Ir a Pagar →" data-en="Checkout →">Checkout →</span>
+    </button>
+
+    <footer class="site-footer">
+      <img class="footer-mark" src="muy_rico_logo_transparent.webp" alt="Muy Rico" width="1408" height="768" loading="lazy"/>
+      <nav class="footer-nav" aria-label="Footer">
+        <a href="index.html" data-es="Nuestra Casa" data-en="Our Home">Our Home</a>
+        <a href="weekly.html" data-es="Menú Semanal" data-en="Weekly Drop">Weekly Drop</a>
+        <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
+        <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+        <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
+        <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
+      </nav>
+      <p class="footer-copyright lang-fade" data-es="© 2026 Muy Rico — Holland, Michigan. Hecho con amor." data-en="© 2026 Muy Rico — Holland, Michigan. Made with love.">© 2026 Muy Rico — Holland, Michigan. Made with love.</p>
+    </footer>
+  </div>
+
+  <script>
+    const isDev = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    const ORDER_API = isDev ? 'http://localhost:8787' : 'https://muy-rico-orders-api.bexgarcia0208.workers.dev';
+    const CHECKOUT_WORKER = 'https://muy-rico-checkout.bexgarcia0208.workers.dev';
+
+    const trafficSource = (() => {
+      try {
+        const sp = new URLSearchParams(location.search);
+        const raw = (sp.get('utm_source') || sp.get('source') || '').toLowerCase().trim();
+        if (['facebook', 'marketplace', 'group', 'personal', 'story', 'instagram', 'email', 'google', 'in_person'].includes(raw)) return raw;
+        if (sp.has('fbclid')) return 'facebook';
+        const ref = String(document.referrer || '');
+        if (/facebook\.com|fb\.com|fb\.me|messenger\.com/i.test(ref)) return 'facebook';
+        if (/instagram\.com/i.test(ref)) return 'instagram';
+        const ua = String(navigator.userAgent || '');
+        if (/FBAN|FBAV|FB_IAB|FBIOS|FB4A/i.test(ua)) return 'facebook';
+        if (/Instagram/i.test(ua)) return 'instagram';
+        return 'direct';
+      } catch { return 'direct'; }
+    })();
+
+    let memoryVisitorId = '';
+    function getWeeklyVisitorId() {
+      const key = 'mr_wk_vid';
+      try {
+        let vid = localStorage.getItem(key);
+        if (vid && /^[A-Za-z0-9_-]{6,64}$/.test(vid)) return vid;
+        vid = 'v_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+        localStorage.setItem(key, vid);
+        return vid;
+      } catch {
+        try {
+          let vid = sessionStorage.getItem(key);
+          if (vid && /^[A-Za-z0-9_-]{6,64}$/.test(vid)) return vid;
+          vid = 'v_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+          sessionStorage.setItem(key, vid);
+          return vid;
+        } catch {
+          if (!memoryVisitorId) {
+            memoryVisitorId = 'v_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+          }
+          return memoryVisitorId;
+        }
+      }
+    }
+
+    let currentLang = (() => {
+      try {
+        const sp = new URLSearchParams(location.search);
+        const qLang = (sp.get('lang') || '').toLowerCase().trim();
+        if (qLang === 'es' || qLang === 'en') {
+          try { localStorage.setItem('lang', qLang); } catch {}
+          return qLang;
+        }
+        const s = localStorage.getItem('lang');
+        return (s === 'es' || s === 'en') ? s : 'en';
+      } catch { return 'en'; }
+    })();
+
+    let currentDrop = null;
+    let activeDrops = [];
+    let publishedReviews = [];
+    let closedRedirectNotice = null;
+    let requestedDropId = (() => {
+      try {
+        const sp = new URLSearchParams(location.search);
+        return (sp.get('drop') || sp.get('sale') || '').trim();
+      } catch { return ''; }
+    })();
+    const previewThemeOverride = (() => {
+      try {
+        const sp = new URLSearchParams(location.search);
+        const t = (sp.get('theme') || '').toLowerCase().trim();
+        return ['default', 'christmas', 'new_year'].includes(t) ? t : '';
+      } catch { return ''; }
+    })();
+    let cartQty = {};
+    let boxDrafts = {};
+    let cartLines = [];
+    let packSelections = {};
+    let fulfillmentType = 'pickup';
+    let selectedSlotId = '';
+    let pendingOrderId = null;
+    let submittedTotalCents = 0;
+    let lastConfirmedOrder = null;
+    let selectedPaymentMethod = 'stripe';
+    let stripe = null;
+    let stripeElements = null;
+    let paymentElementInstance = null;
+    let paymentActive = true;
+    let paypalRendered = false;
+    let countdownTimer = null;
+    let confirmingOrderReturn = false;
+    const trackedPageViews = new Set();
+    const trackedCartItems = new Set();
+
+    function localTodayStr() {
+      const now = new Date();
+      return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    }
+
+    function formatPickupDay(dateStr, lang = currentLang) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+      if (!m) return String(dateStr || '');
+      const y = Number(m[1]);
+      const mon = Number(m[2]) - 1;
+      const d = Number(m[3]);
+      const dt = new Date(y, mon, d);
+      if (Number.isNaN(dt.getTime())) return String(dateStr || '');
+      const enDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const esDays = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+      const enMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const esMonths = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+      const isToday = String(dateStr).trim() === localTodayStr();
+      if (lang === 'es') {
+        const base = `${esDays[dt.getDay()]}, ${d} de ${esMonths[mon]}`;
+        return isToday ? `Hoy · ${base}` : base;
+      }
+      const base = `${enDays[dt.getDay()]}, ${enMonths[mon]} ${d}`;
+      return isToday ? `Today · ${base}` : base;
+    }
+
+    function trackWeeklyEvent(eventType, itemId = null) {
+      if (!currentDrop?.id) return;
+      try {
+        fetch(ORDER_API + '/api/weekly-drops/track', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            drop_id: currentDrop.id,
+            visitor_id: getWeeklyVisitorId(),
+            event_type: eventType,
+            source: trafficSource,
+            device: window.innerWidth < 768 ? 'mobile' : 'desktop',
+            language: currentLang,
+            item_id: itemId || null,
+          }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function fmtMoney(cents) {
+      return '$' + ((Number(cents) || 0) / 100).toFixed(2);
+    }
+
+    function setLang(lang) {
+      currentLang = lang === 'es' ? 'es' : 'en';
+      try { localStorage.setItem('lang', currentLang); } catch {}
+      document.documentElement.lang = currentLang;
+      const btnEs = document.getElementById('btn-es');
+      const btnEn = document.getElementById('btn-en');
+      const mBtnEs = document.getElementById('mobile-btn-es');
+      const mBtnEn = document.getElementById('mobile-btn-en');
+      if (btnEs) { btnEs.classList.toggle('active', currentLang === 'es'); btnEs.setAttribute('aria-selected', String(currentLang === 'es')); }
+      if (btnEn) { btnEn.classList.toggle('active', currentLang === 'en'); btnEn.setAttribute('aria-selected', String(currentLang === 'en')); }
+      if (mBtnEs) { mBtnEs.classList.toggle('active', currentLang === 'es'); mBtnEs.setAttribute('aria-selected', String(currentLang === 'es')); }
+      if (mBtnEn) { mBtnEn.classList.toggle('active', currentLang === 'en'); mBtnEn.setAttribute('aria-selected', String(currentLang === 'en')); }
+
+      document.querySelectorAll('[data-es][data-en]').forEach(el => {
+        el.textContent = currentLang === 'es' ? el.getAttribute('data-es') : el.getAttribute('data-en');
+      });
+
+      if (activeDrops.length || currentDrop) renderSaleSwitcher();
+      if (currentDrop) renderDrop();
+      renderWeeklyReviews();
+    }
+
+    function scrollToWeeklyCheckout() {
+      document.getElementById('wk-checkout-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function isLightHexColor(hex) {
+      const m = /^#([0-9a-fA-F]{6})$/.exec(String(hex || '').trim());
+      if (!m) return false;
+      const r = parseInt(m[1].slice(0, 2), 16);
+      const g = parseInt(m[1].slice(2, 4), 16);
+      const b = parseInt(m[1].slice(4, 6), 16);
+      return (0.299 * r + 0.587 * g + 0.114 * b) > 185;
+    }
+
+    function getBoxDraftTotal(itemId) {
+      const draft = boxDrafts[itemId] || {};
+      return Object.values(draft).reduce((s, q) => s + (Number(q) || 0), 0);
+    }
+
+    function getCartLineCountForItem(itemId) {
+      return cartLines
+        .filter(l => l.item_id === itemId)
+        .reduce((s, l) => s + (Number(l.qty) || 0), 0);
+    }
+
+    function formatCartLineFlavors(item, flavorsMap) {
+      const defs = new Map(((item && item.flavors) || []).map(f => [String(f.id), f]));
+      return Object.entries(flavorsMap || {})
+        .filter(([, q]) => (Number(q) || 0) > 0)
+        .map(([fid, q]) => {
+          const def = defs.get(String(fid));
+          const label = def
+            ? (currentLang === 'es' ? (def.name_es || def.name_en) : def.name_en)
+            : fid;
+          return `${label} ×${q}`;
+        })
+        .join(', ');
+    }
+
+    function adjustBoxFlavor(itemId, flavorId, delta) {
+      if (!currentDrop || currentDrop.state !== 'live') return;
+      const item = (currentDrop.items || []).find(i => i.id === itemId);
+      if (!item || item.item_type !== 'cookie_box') return;
+      const boxSize = Number(item.box_size) || 0;
+      if (boxSize < 1) return;
+      const draft = { ...(boxDrafts[itemId] || {}) };
+      const cur = Number(draft[flavorId]) || 0;
+      const total = Object.values(draft).reduce((s, q) => s + (Number(q) || 0), 0);
+      if (delta > 0 && total >= boxSize) return;
+      const next = Math.max(0, Math.min(boxSize, cur + delta));
+      if (next <= 0) delete draft[flavorId];
+      else draft[flavorId] = next;
+      boxDrafts[itemId] = draft;
+      renderItems();
+    }
+
+    function addBoxToCart(itemId) {
+      if (!currentDrop || currentDrop.state !== 'live') return;
+      const item = (currentDrop.items || []).find(i => i.id === itemId);
+      if (!item || item.item_type !== 'cookie_box') return;
+      const boxSize = Number(item.box_size) || 0;
+      const draft = boxDrafts[itemId] || {};
+      const total = getBoxDraftTotal(itemId);
+      if (boxSize < 1 || total !== boxSize) return;
+      const cap = Math.min(Number(item.remaining_qty) || 0, Number(item.max_per_order) || 1);
+      if (getCartLineCountForItem(itemId) >= cap) return;
+
+      const key = 'bl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      cartLines.push({ key, item_id: itemId, qty: 1, flavors: { ...draft } });
+      boxDrafts[itemId] = {};
+      if (!trackedCartItems.has(itemId)) {
+        trackedCartItems.add(itemId);
+        trackWeeklyEvent('add_to_cart', itemId);
+      }
+      renderItems();
+      renderSummary();
+    }
+
+    function selectPackOption(itemId, packId) {
+      packSelections[itemId] = packId;
+      renderItems();
+    }
+
+    function addPackToCart(itemId) {
+      if (!currentDrop || currentDrop.state !== 'live') return;
+      const item = (currentDrop.items || []).find(i => i.id === itemId);
+      if (!item || !Array.isArray(item.packs) || !item.packs.length) return;
+      const selPackId = packSelections[itemId] || item.packs[0].id;
+      const pack = item.packs.find(p => p.id === selPackId) || item.packs[0];
+      const cap = Math.min(Number(item.remaining_qty) || 0, Number(item.max_per_order) || 1);
+      if (getCartLineCountForItem(itemId) >= cap) return;
+
+      const existing = cartLines.find(l => l.item_id === itemId && l.pack_id === pack.id);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        const key = 'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        cartLines.push({ key, item_id: itemId, pack_id: pack.id, qty: 1 });
+      }
+      if (!trackedCartItems.has(itemId)) {
+        trackedCartItems.add(itemId);
+        trackWeeklyEvent('add_to_cart', itemId);
+      }
+      renderItems();
+      renderSummary();
+    }
+
+    function removeCartLine(key) {
+      cartLines = cartLines.filter(l => l.key !== key);
+      renderItems();
+      renderSummary();
+    }
+
+    function getCartSubtotalCents() {
+      if (!currentDrop?.items) return 0;
+      const byId = new Map(currentDrop.items.map(i => [i.id, i]));
+      let sum = 0;
+      for (const it of currentDrop.items) {
+        const q = Number(cartQty[it.id]) || 0;
+        sum += q * (Number(it.price_cents) || 0);
+      }
+      for (const line of cartLines) {
+        const it = byId.get(line.item_id);
+        if (!it) continue;
+        if (line.flavors) {
+          sum += (Number(it.price_cents) || 0);
+        } else if (line.pack_id) {
+          const pk = (it.packs || []).find(p => p.id === line.pack_id);
+          if (pk) sum += (Number(pk.price_cents) || 0) * (Number(line.qty) || 0);
+        }
+      }
+      return sum;
+    }
+
+    function getCartItemCount() {
+      const stdCount = Object.values(cartQty).reduce((s, q) => s + (Number(q) || 0), 0);
+      const lineCount = cartLines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+      return stdCount + lineCount;
+    }
+
+    function matchZipZone(rawZip) {
+      const digits = String(rawZip || '').replace(/\D/g, '').slice(0, 5);
+      if (digits.length < 5 || !currentDrop?.delivery_zones) return null;
+      for (const z of currentDrop.delivery_zones) {
+        if (Array.isArray(z.zips) && z.zips.includes(digits)) return z;
+      }
+      return null;
+    }
+
+    function getActiveFeeCents() {
+      if (!currentDrop) return 0;
+      if (fulfillmentType === 'meetup') return Number(currentDrop.meetup_fee_cents) || 0;
+      if (fulfillmentType === 'delivery') {
+        const zone = matchZipZone(document.getElementById('wk-zip')?.value || '');
+        return zone ? (Number(zone.fee_cents) || 0) : 0;
+      }
+      return 0;
+    }
+
+    function adjustQty(itemId, delta) {
+      if (!currentDrop || currentDrop.state !== 'live') return;
+      const item = (currentDrop.items || []).find(i => i.id === itemId);
+      if (!item) return;
+      const prev = Number(cartQty[itemId]) || 0;
+      const cap = Math.min(Number(item.remaining_qty) || 0, Number(item.max_per_order) || 1);
+      const next = Math.max(0, Math.min(cap, prev + delta));
+      if (delta > 0 && next > prev && !trackedCartItems.has(itemId)) {
+        trackedCartItems.add(itemId);
+        trackWeeklyEvent('add_to_cart', itemId);
+      }
+      if (next <= 0) delete cartQty[itemId];
+      else cartQty[itemId] = next;
+      renderItems();
+      renderSummary();
+    }
+
+    function selectFulfillment(type) {
+      fulfillmentType = type;
+      renderFulfillmentTabs();
+      renderSummary();
+    }
+
+    function selectWave(slotId) {
+      selectedSlotId = slotId;
+      renderWaves();
+      renderSummary();
+    }
+
+    function handleZipChange() {
+      renderDeliveryZoneStatus();
+      renderSummary();
+    }
+
+    function startCountdown(targetIso, prefixEn, prefixEs) {
+      if (countdownTimer) clearInterval(countdownTimer);
+      const update = () => {
+        const el = document.getElementById('wk-countdown-chip');
+        if (!el) return;
+        const diff = new Date(targetIso).getTime() - Date.now();
+        if (diff <= 0) {
+          el.textContent = currentLang === 'es' ? '¡Actualizando...' : 'Refreshing...';
+          clearInterval(countdownTimer);
+          setTimeout(loadWeeklyDrop, 1200);
+          return;
+        }
+        const d = Math.floor(diff / 86400000);
+        const h = Math.floor((diff % 86400000) / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        const parts = (d > 0 ? d + 'd ' : '') + String(h).padStart(2,'0') + 'h ' + String(m).padStart(2,'0') + 'm ' + String(s).padStart(2,'0') + 's';
+        el.innerHTML = (currentLang === 'es' ? prefixEs : prefixEn) + ' <span class="wk-countdown">' + parts + '</span>';
+      };
+      update();
+      countdownTimer = setInterval(update, 1000);
+    }
+
+    function parseUnitMeta(unitEn, unitEs, lang) {
+      const unitRaw = lang === 'es' ? (unitEs || unitEn || '') : (unitEn || '');
+      const primaryUnit = String(unitRaw).split('·')[0].trim();
+      const probe = primaryUnit.toLowerCase();
+
+      const nouns = [
+        [/bouquet|ramo/, { en: ['bouquet', 'bouquets'], es: ['ramo', 'ramos'] }],
+        [/pack|paquete/, { en: ['pack', 'packs'], es: ['paquete', 'paquetes'] }],
+        [/bag|bolsa/, { en: ['bag', 'bags'], es: ['bolsa', 'bolsas'] }],
+        [/box|caja/, { en: ['box', 'boxes'], es: ['caja', 'cajas'] }],
+        [/pie|pay/, { en: ['pie', 'pies'], es: ['pay', 'pays'] }],
+        [/dozen|docena/, { en: ['dozen', 'dozens'], es: ['docena', 'docenas'] }],
+        [/loaf|barra/, { en: ['loaf', 'loaves'], es: ['barra', 'barras'] }],
+        [/tray|charola/, { en: ['tray', 'trays'], es: ['charola', 'charolas'] }],
+        [/jar|frasco/, { en: ['jar', 'jars'], es: ['frasco', 'frascos'] }],
+      ];
+      let pair = lang === 'es' ? ['unidad', 'unidades'] : ['item', 'items'];
+      let isFallback = true;
+      for (const [re, def] of nouns) {
+        if (re.test(probe)) {
+          pair = lang === 'es' ? def.es : def.en;
+          isFallback = false;
+          break;
+        }
+      }
+      const [singular, plural] = pair;
+
+      let piecesPerUnit = null;
+      let pieceLabel = '';
+      let m = /(?:pack|bag|box|tray|set|paquete|bolsa|caja|charola)\s+(?:of|de)\s+(\d+)/i.exec(primaryUnit);
+      if (m) {
+        piecesPerUnit = Number(m[1]);
+      } else if ((m = /\b(\d+)\s*-\s*pack\b/i.exec(primaryUnit))) {
+        piecesPerUnit = Number(m[1]);
+      } else if ((m = /\(\s*(\d+)\s+(cake\s*pops?|cookies?|cupcakes?|conchas?|bolillos?|empanadas?|tortillas?|rolls?|treats?|pcs?|pieces?|piezas?)\s*\)/i.exec(primaryUnit))) {
+        piecesPerUnit = Number(m[1]);
+        pieceLabel = m[2].toLowerCase();
+      } else if (/\bhalf[\s-]dozen\b|\bmedia\s+docena\b/i.test(primaryUnit)) {
+        piecesPerUnit = 6;
+      } else if (/\bdozen\b|\bdocena\b/i.test(primaryUnit)) {
+        piecesPerUnit = 12;
+      }
+      if (!(piecesPerUnit > 1)) {
+        piecesPerUnit = null;
+        pieceLabel = '';
+      }
+
+      let priceSublabel = '';
+      if (/^(pack of|bag of|box of|paquete de|bolsa de|caja de)\b/i.test(primaryUnit)) {
+        priceSublabel = (lang === 'es' ? 'por ' : 'per ') + primaryUnit;
+      } else if (!isFallback) {
+        priceSublabel = (lang === 'es' ? 'por ' : 'per ') + singular;
+      }
+
+      return { primaryUnit, singular, plural, piecesPerUnit, pieceLabel, priceSublabel };
+    }
+
+    function renderUnitTags(unit) {
+      if (!unit) return '';
+      const segs = String(unit).split('·').map(part => part.trim()).filter(Boolean);
+      const pills = segs.map((seg, idx) => {
+        let cls = idx === 0 ? 'wk-unit-pill primary' : 'wk-unit-pill';
+        if (idx > 0) {
+          if (/golden|dorad/i.test(seg)) cls += ' golden';
+          else if (/strawberry|fresa/i.test(seg)) cls += ' strawberry';
+          else if (/vanilla|vainilla/i.test(seg)) cls += ' vanilla';
+          else if (/regular|chocolate/i.test(seg)) cls += ' cocoa';
+        }
+        return `<span class="${cls}">${escapeHtml(seg)}</span>`;
+      }).join('');
+      return pills ? `<div class="wk-card-unit-tags">${pills}</div>` : '';
+    }
+
+    function renderCookieBoxCard(it) {
+      const isLive = currentDrop.state === 'live';
+      const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+      const boxSize = Number(it.box_size) || 4;
+      const sub = currentLang === 'es'
+        ? (it.unit_label_es || it.unit_label_en || `Elige ${boxSize} — mezcla, combina y repite`)
+        : (it.unit_label_en || `Pick any ${boxSize} — mix, match & repeat`);
+      const flavors = Array.isArray(it.flavors) ? it.flavors : [];
+      const draft = boxDrafts[it.id] || {};
+      const picked = getBoxDraftTotal(it.id);
+      const rem = Number(it.remaining_qty) || 0;
+      const cap = Math.min(rem, Number(it.max_per_order) || 1);
+      const inCartCount = getCartLineCountForItem(it.id);
+      const soldOut = rem <= 0;
+      const atLimit = !soldOut && inCartCount >= cap;
+      const isFull = picked === boxSize;
+      const isPop = boxSize === 6;
+
+      const ribbonHtml = isPop
+        ? `<div class="wk-box-ribbon">${escapeHtml(currentLang === 'es' ? 'IDEAL PARA REGALAR' : 'BEST FOR GIFTING')}</div>`
+        : '';
+
+      const inCartBadge = inCartCount > 0
+        ? `<span class="wk-box-incart-pill">✓ ${inCartCount} ${currentLang === 'es' ? 'en carrito' : 'in cart'}</span>`
+        : '';
+
+      const tokensHtml = flavors.map(fl => {
+        const fname = currentLang === 'es' ? (fl.name_es || fl.name_en) : fl.name_en;
+        const fqty = Number(draft[fl.id]) || 0;
+        const bg = /^#[0-9a-fA-F]{6}$/.test(fl.color || '') ? fl.color : '#B5793B';
+        const fg = isLightHexColor(bg) ? '#5B3A29' : '#FFFFFF';
+        const dotInner = fl.image_url
+          ? `<img src="${escapeHtml(fl.image_url)}" alt="${escapeHtml(fname)}" loading="lazy" />`
+          : escapeHtml(fl.monogram || fname.slice(0, 2).toUpperCase());
+        const canAdd = isLive && !soldOut && !atLimit && picked < boxSize;
+        const tokenClick = canAdd ? `onclick="adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1)"` : '';
+        const tokenCls = `wk-box-token${fqty > 0 ? ' sel' : ''}${(!isLive || soldOut || atLimit) ? ' disabled' : ''}`;
+        const badgeHtml = fqty > 0 ? `<div class="wk-box-countbadge">×${fqty}</div>` : '';
+        const bottomHtml = fqty > 0
+          ? `<div class="wk-box-stepper">
+               <button type="button" class="wk-box-sbtn minus" aria-label="${escapeHtml((currentLang === 'es' ? 'Quitar ' : 'Remove ') + fname)}" onclick="event.stopPropagation();adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',-1)">−</button>
+               <span class="wk-box-scount">${fqty}</span>
+               <button type="button" class="wk-box-sbtn" aria-label="${escapeHtml((currentLang === 'es' ? 'Agregar ' : 'Add ') + fname)}" ${!canAdd ? 'disabled' : ''} onclick="event.stopPropagation();adjustBoxFlavor('${escapeHtml(it.id)}','${escapeHtml(fl.id)}',1)">+</button>
+             </div>`
+          : `<div class="wk-box-shint">+</div>`;
+        return `
+          <div class="${tokenCls}" role="button" tabindex="${canAdd ? '0' : '-1'}" ${tokenClick}>
+            ${badgeHtml}
+            <div class="wk-box-dot" style="background:${escapeHtml(bg)};color:${fg};">${dotInner}</div>
+            <div class="wk-box-token-nm">${escapeHtml(fname)}</div>
+            ${bottomHtml}
+          </div>`;
+      }).join('');
+
+      const dotsHtml = Array.from({ length: boxSize }, (_, i) =>
+        `<span class="wk-box-pdot${i < picked ? ' on' : ''}"></span>`
+      ).join('');
+      const progText = currentLang === 'es'
+        ? `${picked} de ${boxSize} elegidas${isFull ? ' ✓' : ''}`
+        : `${picked} of ${boxSize} picked${isFull ? ' ✓' : ''}`;
+
+      const priceStr = fmtMoney(it.price_cents).replace(/\.00$/, '');
+      const remainingPick = boxSize - picked;
+      let btnLabel;
+      let btnDisabled = true;
+      if (soldOut) {
+        btnLabel = currentLang === 'es' ? 'Agotado' : 'Sold Out';
+      } else if (atLimit) {
+        btnLabel = currentLang === 'es' ? `Límite alcanzado (${cap})` : `Order limit reached (${cap})`;
+      } else if (!isLive) {
+        btnLabel = currentLang === 'es' ? 'Próximamente' : 'Opens Soon';
+      } else if (isFull) {
+        btnLabel = currentLang === 'es' ? `Agregar Caja al Carrito · ${priceStr}` : `Add Box to Cart · ${priceStr}`;
+        btnDisabled = false;
+      } else {
+        btnLabel = currentLang === 'es'
+          ? `Agregar Caja · ${priceStr} — elige ${remainingPick} ${remainingPick === 1 ? 'sabor' : 'sabores'}`
+          : `Add Box to Cart · ${priceStr} — pick ${remainingPick} ${remainingPick === 1 ? 'flavor' : 'flavors'}`;
+      }
+
+      return `
+        <article class="wk-box-card${isPop ? ' pop' : ''}${soldOut ? ' is-soldout' : ''}" data-item-id="${escapeHtml(it.id)}">
+          ${ribbonHtml}
+          <div class="wk-box-name-row">
+            <h2 class="wk-box-name">${escapeHtml(name)}</h2>
+            ${inCartBadge}
+          </div>
+          <div class="wk-box-price">${fmtMoney(it.price_cents)}</div>
+          <div class="wk-box-sub">${escapeHtml(sub)}</div>
+          <div class="wk-box-tokens">${tokensHtml}</div>
+          <div class="wk-box-progress">${dotsHtml}&nbsp; ${escapeHtml(progText)}</div>
+          <div class="wk-box-btnrow">
+            <button type="button" class="wk-box-cta${isPop ? ' gold' : ''}${btnDisabled ? ' dim' : ''}" ${btnDisabled ? 'disabled' : ''} onclick="addBoxToCart('${escapeHtml(it.id)}')">${escapeHtml(btnLabel)}</button>
+          </div>
+        </article>`;
+    }
+
+    function renderPackCard(it) {
+      const isLive = currentDrop.state === 'live';
+      const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+      const sub = currentLang === 'es'
+        ? (it.description_es || it.unit_label_es || it.unit_label_en || '')
+        : (it.description_en || it.unit_label_en || '');
+      const packs = Array.isArray(it.packs) ? it.packs : [];
+      const activePackId = packSelections[it.id] || (packs[0] && packs[0].id) || '';
+      const rem = Number(it.remaining_qty) || 0;
+      const cap = Math.min(rem, Number(it.max_per_order) || 1);
+      const inCartCount = getCartLineCountForItem(it.id);
+      const soldOut = rem <= 0;
+      const disabled = !isLive || soldOut || inCartCount >= cap;
+
+      const pillsHtml = packs.map(pk => {
+        const label = currentLang === 'es' ? (pk.label_es || pk.label_en) : pk.label_en;
+        const priceShort = fmtMoney(pk.price_cents).replace(/\.00$/, '');
+        return `<button type="button" class="wk-pack-pill${pk.id === activePackId ? ' on' : ''}" onclick="selectPackOption('${escapeHtml(it.id)}','${escapeHtml(pk.id)}')">${escapeHtml(label)} · ${escapeHtml(priceShort)}</button>`;
+      }).join('');
+
+      const addLabel = soldOut
+        ? (currentLang === 'es' ? 'Agotado' : 'Sold Out')
+        : (inCartCount >= cap && !soldOut)
+          ? (currentLang === 'es' ? `Límite (${cap})` : `Max (${cap})`)
+          : (currentLang === 'es' ? 'Agregar +' : 'Add +');
+
+      return `
+        <article class="wk-pack-strip${soldOut ? ' is-soldout' : ''}" data-item-id="${escapeHtml(it.id)}">
+          <div>
+            <div class="wk-pack-title">🌀 ${escapeHtml(name)}</div>
+            ${sub ? `<div class="wk-pack-sub">${escapeHtml(sub)}</div>` : ''}
+            <div class="wk-pack-pills">${pillsHtml}</div>
+          </div>
+          <button type="button" class="wk-pack-add-btn" ${disabled ? 'disabled' : ''} onclick="addPackToCart('${escapeHtml(it.id)}')">${escapeHtml(addLabel)}</button>
+        </article>`;
+    }
+
+    function renderItems() {
+      const grid = document.getElementById('wk-items-grid');
+      if (!grid || !currentDrop) return;
+      const isLive = currentDrop.state === 'live';
+
+      grid.innerHTML = (currentDrop.items || []).map(it => {
+        if (it.item_type === 'cookie_box') return renderCookieBoxCard(it);
+        if (Array.isArray(it.packs) && it.packs.length > 0) return renderPackCard(it);
+        const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+        const desc = currentLang === 'es' ? (it.description_es || it.description_en || '') : (it.description_en || '');
+        const unit = currentLang === 'es' ? (it.unit_label_es || it.unit_label_en || '') : (it.unit_label_en || '');
+        const u = parseUnitMeta(it.unit_label_en, it.unit_label_es, currentLang);
+        const rem = Number(it.remaining_qty) || 0;
+        const qty = Number(cartQty[it.id]) || 0;
+        const cap = Math.min(rem, Number(it.max_per_order) || 1);
+        const maxPer = Number(it.max_per_order) || 1;
+        const maxNoun = maxPer === 1 ? u.singular : u.plural;
+
+        const stockBadgeHtml = rem <= 0
+          ? `<span class="wk-stock-badge out">${escapeHtml(currentLang === 'es' ? 'Agotado' : 'Sold Out')}</span>`
+          : '';
+
+        const media = it.image_url
+          ? `<img src="${escapeHtml(it.image_url)}" alt="${escapeHtml(name)}" loading="lazy" />`
+          : `<span style="font-size:3rem;" aria-hidden="true">🥖</span>`;
+
+        let actionHtml = rem <= 0
+          ? `<span class="wk-limit-note">${currentLang === 'es' ? 'Agotado' : 'Sold out'}</span>`
+          : '';
+        if (isLive) {
+          if (rem <= 0) {
+            actionHtml = `<span class="wk-limit-note">${currentLang === 'es' ? 'Agotado' : 'Sold out'}</span>`;
+          } else if (qty <= 0) {
+            const addLabel = currentLang === 'es' ? `+ Agregar 1 ${u.singular}` : `+ Add 1 ${u.singular}`;
+            actionHtml = `<button type="button" class="wk-add-btn" onclick="adjustQty('${escapeHtml(it.id)}', 1)">${escapeHtml(addLabel)}</button>`;
+          } else {
+            actionHtml = `<div class="wk-stepper">
+               <button type="button" class="wk-step-btn" onclick="adjustQty('${escapeHtml(it.id)}', -1)" aria-label="Decrease">−</button>
+               <span class="wk-step-val">${qty}</span>
+               <button type="button" class="wk-step-btn" onclick="adjustQty('${escapeHtml(it.id)}', 1)" ${qty >= cap ? 'disabled' : ''} aria-label="Increase">+</button>
+             </div>`;
+          }
+        }
+
+        let cartStrip = '';
+        if (qty > 0) {
+          const qtyNoun = qty === 1 ? u.singular : u.plural;
+          const totalPieces = u.piecesPerUnit ? qty * u.piecesPerUnit : 0;
+          const pieceNote = totalPieces > 1
+            ? (u.pieceLabel
+                ? ` (${totalPieces} ${u.pieceLabel})`
+                : (currentLang === 'es' ? ` (${totalPieces} en total)` : ` (${totalPieces} total)`))
+            : '';
+          cartStrip = `<div class="wk-cart-strip"><span>✓ ${qty} ${escapeHtml(qtyNoun)}${escapeHtml(pieceNote)}</span><span>${fmtMoney(qty * (Number(it.price_cents) || 0))}</span></div>`;
+        }
+
+        const limitText = currentLang === 'es'
+          ? `Máx ${maxPer} ${maxNoun} / pedido`
+          : `Max ${maxPer} ${maxNoun} / order`;
+
+        return `
+          <article class="wk-card ${qty > 0 ? 'in-cart' : ''} ${rem <= 0 ? 'is-soldout' : ''}">
+            <div class="wk-card-media">
+              ${media}
+              ${stockBadgeHtml}
+            </div>
+            <div class="wk-card-body">
+              <div class="wk-card-head">
+                <h2 class="wk-card-title">${escapeHtml(name)}</h2>
+                <div class="wk-card-price-wrap">
+                  <span class="wk-card-price">${fmtMoney(it.price_cents)}</span>
+                  ${u.priceSublabel ? `<span class="wk-card-price-unit">${escapeHtml(u.priceSublabel)}</span>` : ''}
+                </div>
+              </div>
+              ${renderUnitTags(unit)}
+              <p class="wk-card-desc">${escapeHtml(desc)}</p>
+              <div class="wk-stepper-row">
+                <span class="wk-limit-note">${escapeHtml(limitText)}</span>
+                ${actionHtml}
+              </div>
+              ${cartStrip}
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function renderFulfillmentTabs() {
+      const container = document.getElementById('wk-fulfill-tabs');
+      if (!container || !currentDrop) return;
+      const options = [
+        {
+          id: 'pickup',
+          show: true,
+          disabled: (currentDrop.pickup_slots || []).every(s => s.remaining_slots <= 0),
+          title: currentLang === 'es' ? '🏠 Recogida Holland' : '🏠 Holland Pickup',
+          sub: currentLang === 'es' ? 'Gratis · Por horarios' : 'Free · Hourly waves',
+        },
+        {
+          id: 'meetup',
+          show: Boolean(currentDrop.meetup_enabled),
+          disabled: Number(currentDrop.meetup_remaining) <= 0,
+          title: currentLang === 'es' ? '📍 Punto GR' : '📍 GR Meetup Spot',
+          sub: `${fmtMoney(currentDrop.meetup_fee_cents)} · ${currentDrop.meetup_remaining} ${currentLang === 'es' ? 'lugares' : 'spots'}`,
+        },
+        {
+          id: 'delivery',
+          show: Boolean(currentDrop.delivery_enabled),
+          disabled: Number(currentDrop.delivery_remaining) <= 0,
+          title: currentLang === 'es' ? '🚗 Entrega a Domicilio' : '🚗 Door Delivery',
+          sub: `${currentLang === 'es' ? 'Desde $5 · ' : 'From $5 · '}${currentDrop.delivery_remaining} ${currentLang === 'es' ? 'lugares' : 'spots'}`,
+        },
+      ].filter(o => o.show);
+
+      if (!options.some(o => o.id === fulfillmentType && !o.disabled)) {
+        const firstOk = options.find(o => !o.disabled) || options[0];
+        if (firstOk) fulfillmentType = firstOk.id;
+      }
+
+      container.innerHTML = options.map(o => `
+        <button type="button" class="wk-fulfill-tab ${fulfillmentType === o.id ? 'active' : ''}"
+                onclick="selectFulfillment('${o.id}')" ${o.disabled ? 'disabled' : ''}>
+          <span class="wk-fulfill-tab-title">${escapeHtml(o.title)}</span>
+          <span class="wk-fulfill-tab-sub">${escapeHtml(o.disabled ? (currentLang === 'es' ? 'Lleno' : 'Full') : o.sub)}</span>
+        </button>
+      `).join('');
+
+      renderFulfillmentPanels();
+    }
+
+    function renderWaves() {
+      const grid = document.getElementById('wk-waves-grid');
+      if (!grid || !currentDrop) return;
+      const slots = currentDrop.pickup_slots || [];
+      if (!slots.some(s => s.id === selectedSlotId && s.remaining_slots > 0)) {
+        const firstOpen = slots.find(s => s.remaining_slots > 0);
+        selectedSlotId = firstOpen ? firstOpen.id : '';
+      }
+      grid.innerHTML = slots.map(s => `
+        <button type="button" class="wk-wave-btn ${selectedSlotId === s.id ? 'active' : ''}"
+                onclick="selectWave('${escapeHtml(s.id)}')" ${s.remaining_slots <= 0 ? 'disabled' : ''}>
+          <span class="wk-wave-time">${escapeHtml(s.label)}</span>
+          <span class="wk-wave-spots">${s.remaining_slots > 0
+            ? (currentLang === 'es' ? `${s.remaining_slots} lugares` : `${s.remaining_slots} spots left`)
+            : (currentLang === 'es' ? 'Lleno' : 'Wave full')}</span>
+        </button>
+      `).join('');
+    }
+
+    function renderDeliveryZoneStatus() {
+      const box = document.getElementById('wk-delivery-zone-status');
+      if (!box || !currentDrop) return;
+      const rawZip = document.getElementById('wk-zip')?.value || '';
+      const digits = rawZip.replace(/\D/g, '');
+      const zonesSummary = (currentDrop.delivery_zones || [])
+        .map(z => `${z.name}: ${fmtMoney(z.fee_cents)} (${currentLang === 'es' ? 'mín.' : 'min'} ${fmtMoney(z.min_order_cents)})`)
+        .join(' · ');
+
+      if (digits.length < 5) {
+        box.className = 'wk-info-box';
+        box.textContent = (currentLang === 'es' ? 'Ventana: ' : 'Window: ') +
+          currentDrop.delivery_window + ' · ' + zonesSummary;
+        return;
+      }
+      const zone = matchZipZone(digits);
+      if (!zone) {
+        box.className = 'wk-info-box err';
+        const hasMeetup = Boolean(currentDrop.meetup_enabled);
+        box.textContent = currentLang === 'es'
+          ? (hasMeetup
+              ? `El código ${digits} está fuera de la zona de entrega. Elige Recogida en Holland o Punto GR.`
+              : `El código ${digits} está fuera de la zona de entrega. Elige Recogida en Holland.`)
+          : (hasMeetup
+              ? `ZIP ${digits} is outside our delivery area — please select Holland Pickup or GR Meetup Spot.`
+              : `ZIP ${digits} is outside our delivery area — please select Holland Pickup.`);
+        return;
+      }
+      const sub = getCartSubtotalCents();
+      const min = Number(zone.min_order_cents) || 0;
+      if (sub < min) {
+        box.className = 'wk-info-box warn';
+        box.textContent = currentLang === 'es'
+          ? `Zona ${zone.name} (${fmtMoney(zone.fee_cents)} envío) — pedido mínimo ${fmtMoney(min)}. Te faltan ${fmtMoney(min - sub)}.`
+          : `${zone.name} (${fmtMoney(zone.fee_cents)} fee) — ${fmtMoney(min)} minimum order. Add ${fmtMoney(min - sub)} more.`;
+        return;
+      }
+      box.className = 'wk-info-box ok';
+      box.textContent = currentLang === 'es'
+        ? `✓ Entrega en ${zone.name} (${currentDrop.delivery_window}) · Costo ${fmtMoney(zone.fee_cents)}`
+        : `✓ ${zone.name} Delivery (${currentDrop.delivery_window}) · Fee ${fmtMoney(zone.fee_cents)}`;
+    }
+
+    function renderFulfillmentPanels() {
+      document.getElementById('wk-panel-pickup').style.display = fulfillmentType === 'pickup' ? 'block' : 'none';
+      document.getElementById('wk-panel-meetup').style.display = fulfillmentType === 'meetup' ? 'block' : 'none';
+      document.getElementById('wk-panel-delivery').style.display = fulfillmentType === 'delivery' ? 'block' : 'none';
+
+      renderWaves();
+      const hint = document.getElementById('wk-pickup-hint');
+      if (hint && currentDrop) {
+        hint.textContent = (currentLang === 'es' ? '📍 Recogida: ' : '📍 Pickup: ') +
+          formatPickupDay(currentDrop.pickup_date, currentLang) + ' — ' + currentDrop.pickup_address_hint;
+      }
+
+      const meetupBox = document.getElementById('wk-meetup-info');
+      if (meetupBox && currentDrop) {
+        const minStr = fmtMoney(currentDrop.meetup_min_order_cents);
+        const feeStr = fmtMoney(currentDrop.meetup_fee_cents);
+        meetupBox.innerHTML = `<strong>${escapeHtml(currentDrop.meetup_label)}</strong> (${escapeHtml(currentDrop.meetup_window)})<br/>` +
+          `${escapeHtml(currentDrop.meetup_location)} · ${currentLang === 'es' ? 'Cargo' : 'Fee'}: ${feeStr} (${currentLang === 'es' ? 'mín.' : 'min'} ${minStr})`;
+      }
+
+      renderDeliveryZoneStatus();
+    }
+
+    function renderSummary() {
+      const box = document.getElementById('wk-summary-box');
+      const sticky = document.getElementById('wk-sticky-bar');
+      const stickyText = document.getElementById('wk-sticky-text');
+      if (!box || !currentDrop) return;
+
+      const count = getCartItemCount();
+      const sub = getCartSubtotalCents();
+      const fee = getActiveFeeCents();
+      const total = sub + fee;
+
+      if (sticky && stickyText) {
+        sticky.classList.toggle('visible', count > 0 && currentDrop.state === 'live' && document.getElementById('wk-form-wrap').style.display !== 'none');
+        const hasStd = Object.values(cartQty).some(q => (Number(q) || 0) > 0);
+        const onlyBoxes = !hasStd && cartLines.length > 0 && cartLines.every(l => Boolean(l.flavors));
+        if (onlyBoxes) {
+          if (cartLines.length === 1) {
+            const boxIt = (currentDrop.items || []).find(i => i.id === cartLines[0].item_id);
+            const boxNm = boxIt ? (currentLang === 'es' ? (boxIt.name_es || boxIt.name_en) : boxIt.name_en) : '';
+            stickyText.textContent = currentLang === 'es'
+              ? `🛒 1 caja (${boxNm}) · ${fmtMoney(total)}`
+              : `🛒 1 box (${boxNm}) · ${fmtMoney(total)}`;
+          } else {
+            stickyText.textContent = currentLang === 'es'
+              ? `🛒 ${cartLines.length} cajas · ${fmtMoney(total)}`
+              : `🛒 ${cartLines.length} boxes · ${fmtMoney(total)}`;
+          }
+        } else {
+          stickyText.textContent = `${count} ${count === 1 ? (currentLang === 'es' ? 'artículo' : 'item') : (currentLang === 'es' ? 'artículos' : 'items')} · ${fmtMoney(total)}`;
+        }
+      }
+
+      const feeLabel = fulfillmentType === 'meetup'
+        ? (currentLang === 'es' ? 'Cargo Punto GR' : 'GR Meetup Fee')
+        : (currentLang === 'es' ? 'Entrega a Domicilio' : 'Delivery Fee');
+
+      const byId = new Map((currentDrop.items || []).map(i => [i.id, i]));
+      const lineRows = (currentDrop.items || [])
+        .filter(it => (Number(cartQty[it.id]) || 0) > 0)
+        .map(it => {
+          const q = Number(cartQty[it.id]) || 0;
+          const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+          const u = parseUnitMeta(it.unit_label_en, it.unit_label_es, currentLang);
+          const unitNote = u.primaryUnit ? ` <span class="wk-summary-item-unit">(${escapeHtml(u.primaryUnit)})</span>` : '';
+          return `
+            <div class="wk-summary-row">
+              <span>${q} × ${escapeHtml(name)}${unitNote}</span>
+              <span>${fmtMoney(q * (Number(it.price_cents) || 0))}</span>
+            </div>`;
+        }).join('');
+
+      const customLineRows = cartLines.map(line => {
+        const it = byId.get(line.item_id);
+        if (!it) return '';
+        const name = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+        if (line.flavors) {
+          const breakdown = formatCartLineFlavors(it, line.flavors);
+          return `
+            <div class="wk-summary-row">
+              <div class="wk-summary-line-left">
+                <button type="button" class="wk-summary-remove" aria-label="${currentLang === 'es' ? 'Quitar caja' : 'Remove box'}" onclick="removeCartLine('${escapeHtml(line.key)}')">✕</button>
+                <span>1 × ${escapeHtml(name)}${breakdown ? `<span class="wk-summary-breakdown">${escapeHtml(breakdown)}</span>` : ''}</span>
+              </div>
+              <span>${fmtMoney(it.price_cents)}</span>
+            </div>`;
+        }
+        if (line.pack_id) {
+          const pk = (it.packs || []).find(p => p.id === line.pack_id);
+          if (!pk) return '';
+          const pkLabel = currentLang === 'es' ? (pk.label_es || pk.label_en) : pk.label_en;
+          return `
+            <div class="wk-summary-row">
+              <div class="wk-summary-line-left">
+                <button type="button" class="wk-summary-remove" aria-label="${currentLang === 'es' ? 'Quitar paquete' : 'Remove pack'}" onclick="removeCartLine('${escapeHtml(line.key)}')">✕</button>
+                <span>${line.qty} × ${escapeHtml(name)} (${escapeHtml(pkLabel)})</span>
+              </div>
+              <span>${fmtMoney((Number(pk.price_cents) || 0) * line.qty)}</span>
+            </div>`;
+        }
+        return '';
+      }).join('');
+
+      const emptyRow = `<div class="wk-summary-row"><span style="color:var(--color-text-muted);">${currentLang === 'es' ? 'Aún no agregas productos — elige tus sabores o toca "Agregar" arriba' : 'No items selected yet — build a box or tap "Add" above'}</span><span>$0.00</span></div>`;
+
+      box.innerHTML = `
+        ${(lineRows + customLineRows) || emptyRow}
+        ${fee > 0 ? `<div class="wk-summary-row"><span>${feeLabel}</span><span>${fmtMoney(fee)}</span></div>` : ''}
+        <div class="wk-summary-row total">
+          <span>${currentLang === 'es' ? 'Total a Pagar' : 'Total Due'}</span>
+          <span>${fmtMoney(total)}</span>
+        </div>`;
+
+      if (fulfillmentType === 'delivery') renderDeliveryZoneStatus();
+    }
+
+    function renderSaleSwitcher() {
+      const nav = document.getElementById('wk-sale-switcher');
+      if (!nav) return;
+
+      const tabs = [];
+      const seen = new Set();
+      if (currentDrop && !activeDrops.some(d => d.id === currentDrop.id)) {
+        tabs.push(currentDrop);
+        seen.add(currentDrop.id);
+      }
+      for (const d of activeDrops) {
+        if (d && d.id && !seen.has(d.id)) {
+          tabs.push(d);
+          seen.add(d.id);
+        }
+      }
+
+      if (tabs.length <= 1) {
+        nav.style.display = 'none';
+        nav.innerHTML = '';
+        return;
+      }
+
+      const heading = currentLang === 'es' ? 'Ventas Activas Hoy' : 'Open Sales Right Now';
+      const note = currentLang === 'es'
+        ? 'Cada venta tiene su propio día de recogida y pago'
+        : 'Each sale has its own pickup day & checkout';
+
+      nav.innerHTML = `
+        <div class="wk-sale-switcher-top">
+          <span class="wk-sale-switcher-label">${escapeHtml(heading)}</span>
+          <span class="wk-sale-switcher-note">${escapeHtml(note)}</span>
+        </div>
+        <div class="wk-sale-tabs" role="tablist" aria-label="${escapeHtml(heading)}">
+          ${tabs.map(d => {
+            const isSel = currentDrop && d.id === currentDrop.id;
+            const title = currentLang === 'es' ? (d.title_es || d.title_en) : d.title_en;
+            const dayText = formatPickupDay(d.pickup_date, currentLang);
+            const dotClass = d.state === 'live' ? '' : ' closed';
+            return `
+              <button type="button"
+                      role="tab"
+                      aria-selected="${isSel ? 'true' : 'false'}"
+                      class="wk-sale-tab${isSel ? ' active' : ''}"
+                      data-drop-id="${escapeHtml(d.id)}"
+                      onclick="selectActiveDrop('${escapeHtml(d.id)}')">
+                <span class="wk-sale-tab-left">
+                  <span class="wk-sale-tab-dot${dotClass}" aria-hidden="true"></span>
+                  <span class="wk-sale-tab-title">${escapeHtml(title)}</span>
+                </span>
+                <span class="wk-sale-tab-meta">${escapeHtml(dayText)}</span>
+              </button>`;
+          }).join('')}
+        </div>`;
+      nav.style.display = 'flex';
+    }
+
+    function selectActiveDrop(dropId) {
+      if (!dropId || currentDrop?.id === dropId) return;
+      const target = activeDrops.find(d => d.id === dropId);
+      if (!target) return;
+
+      currentDrop = target;
+      requestedDropId = target.id;
+      cartQty = {};
+      boxDrafts = {};
+      cartLines = [];
+      packSelections = {};
+      selectedSlotId = '';
+      fulfillmentType = 'pickup';
+      trackedCartItems.clear();
+      pendingOrderId = null;
+      submittedTotalCents = 0;
+      paypalRendered = false;
+      paymentActive = true;
+      showError('');
+
+      const formWrap = document.getElementById('wk-form-wrap');
+      const payWrap = document.getElementById('wk-payment-wrap');
+      const confirmWrap = document.getElementById('wk-confirm-wrap');
+      if (formWrap) formWrap.style.display = 'block';
+      if (payWrap) payWrap.style.display = 'none';
+      if (confirmWrap) confirmWrap.style.display = 'none';
+
+      try {
+        const sp = new URLSearchParams(location.search);
+        sp.set('drop', target.id);
+        sp.delete('sale');
+        history.replaceState({}, '', location.pathname + '?' + sp.toString());
+      } catch {}
+
+      if (!trackedPageViews.has(currentDrop.id)) {
+        trackedPageViews.add(currentDrop.id);
+        trackWeeklyEvent('page_view');
+      }
+
+      renderSaleSwitcher();
+      renderDrop();
+    }
+
+    function updateNotesFieldForDrop(drop) {
+      const lbl = document.getElementById('wk-notes-label');
+      const notesEl = document.getElementById('wk-notes');
+      if (!lbl || !notesEl) return;
+      const isCupcakeFlash = /cupcake/i.test(`${drop?.title_en || ''} ${drop?.title_es || ''}`);
+      if (isCupcakeFlash) {
+        lbl.textContent = currentLang === 'es'
+          ? 'Combinación de Pan y Betún (requerido) *'
+          : 'Cake & Frosting Mix (required — mix & match!) *';
+        notesEl.placeholder = currentLang === 'es'
+          ? 'Ej: 3 pan de vainilla con betún de chocolate, 3 de fresa con betún de vainilla (¡chispas navideñas incluidas!)'
+          : 'e.g. 3 vanilla cake w/ chocolate frosting, 3 strawberry w/ vanilla frosting (holiday sprinkles included!)';
+        notesEl.required = true;
+      } else {
+        lbl.textContent = currentLang === 'es'
+          ? 'Notas de pedido o entrega (opcional)'
+          : 'Order or Delivery Notes (optional)';
+        notesEl.placeholder = currentLang === 'es'
+          ? 'Código de portón, alergias, etc.'
+          : 'Gate code, allergy note, etc.';
+        notesEl.required = false;
+      }
+    }
+
+    function renderClosedBanner() {
+      const banner = document.getElementById('wk-closed-banner');
+      if (!banner) return;
+      if (!closedRedirectNotice || !currentDrop) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
+      const closedName = currentLang === 'es' ? closedRedirectNotice.closedTitleEs : closedRedirectNotice.closedTitleEn;
+      const openName = currentLang === 'es' ? (currentDrop.title_es || currentDrop.title_en) : currentDrop.title_en;
+      const msg = currentLang === 'es'
+        ? `${closedName} ya cerró — ¡aquí tienes nuestro ${openName} abierto abajo!`
+        : `${closedName} has closed — showing our open ${openName} below!`;
+      banner.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" aria-label="Dismiss" onclick="dismissClosedBanner()">×</button>`;
+      banner.style.display = 'flex';
+    }
+
+    function dismissClosedBanner() {
+      closedRedirectNotice = null;
+      renderClosedBanner();
+    }
+
+    function resolveActiveTheme(drop) {
+      if (previewThemeOverride) return previewThemeOverride;
+      if (!drop) {
+        const now = new Date();
+        const m = now.getMonth() + 1;
+        const d = now.getDate();
+        if ((m === 12 && d >= 28) || (m === 1 && d <= 7)) return 'new_year';
+        if (m === 12 && d >= 10 && d <= 27) return 'christmas';
+        return 'default';
+      }
+      const res = String(drop.resolved_theme || '').toLowerCase();
+      if (res === 'default' || res === 'christmas' || res === 'new_year') return res;
+      const exp = String(drop.theme || 'auto').toLowerCase();
+      if (exp === 'default' || exp === 'christmas' || exp === 'new_year') return exp;
+      const titles = `${drop.title_en || ''} ${drop.title_es || ''}`;
+      if (/new\s*year|año\s*nuevo|ano\s*nuevo|\bnye\b|\b2027\b/i.test(titles)) return 'new_year';
+      if (/christmas|holiday|navideñ|navidad/i.test(titles)) return 'christmas';
+      const pm = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(drop.pickup_date || '').trim());
+      if (pm) {
+        const mm = Number(pm[1]);
+        const dd = Number(pm[2]);
+        if ((mm === 12 && dd >= 28) || (mm === 1 && dd <= 7)) return 'new_year';
+        if (mm === 12 && dd >= 10 && dd <= 27) return 'christmas';
+      }
+      return 'default';
+    }
+
+    function applyWeeklyTheme(drop) {
+      const theme = resolveActiveTheme(drop);
+      if (theme === 'christmas' || theme === 'new_year') {
+        document.body.dataset.wkTheme = theme;
+      } else {
+        delete document.body.dataset.wkTheme;
+      }
+
+      const ribbon = document.getElementById('wk-theme-ribbon');
+      if (ribbon) {
+        if (theme === 'christmas') {
+          const starSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.3 6.7L21 11l-6.7 2.3L12 20l-2.3-6.7L3 11l6.7-2.3z"/></svg>';
+          const text = currentLang === 'es'
+            ? 'Celebración Navideña · Muy Rico'
+            : 'Christmas Celebration · Muy Rico';
+          ribbon.innerHTML = `${starSvg}<span>${escapeHtml(text)}</span>${starSvg}`;
+          ribbon.style.display = 'flex';
+        } else if (theme === 'new_year') {
+          const sparkSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.5l2.1 7.4L21.5 11l-7.4 2.1L12 20.5l-2.1-7.4L2.5 11l7.4-2.1z"/></svg>';
+          const text = currentLang === 'es'
+            ? '¡Bienvenido 2027! · Venta de Año Nuevo'
+            : "Ring In 2027 · New Year's Bake Drop";
+          ribbon.innerHTML = `${sparkSvg}<span>${escapeHtml(text)}</span>${sparkSvg}`;
+          ribbon.style.display = 'flex';
+        } else {
+          ribbon.style.display = 'none';
+          ribbon.innerHTML = '';
+        }
+      }
+      return theme;
+    }
+
+    function renderDrop() {
+      document.getElementById('wk-loading').style.display = 'none';
+      renderClosedBanner();
+      const activeTheme = applyWeeklyTheme(currentDrop);
+      const hero = document.getElementById('wk-hero');
+      const itemsSec = document.getElementById('wk-items-section');
+      const checkoutSec = document.getElementById('wk-checkout-section');
+      const waitSec = document.getElementById('wk-waitlist-section');
+      const waitHeading = document.getElementById('wk-waitlist-heading');
+      const waitCopy = document.getElementById('wk-waitlist-copy');
+
+      if (!currentDrop) {
+        hero.style.display = 'none';
+        itemsSec.style.display = 'none';
+        checkoutSec.style.display = 'none';
+        waitSec.style.display = 'block';
+        if (waitHeading) {
+          waitHeading.textContent = currentLang === 'es'
+            ? 'El Próximo Menú Semanal Abre el Lunes a las 8 AM'
+            : 'Next Weekly Drop Opens Monday at 8 AM';
+        }
+        if (waitCopy) {
+          waitCopy.textContent = currentLang === 'es'
+            ? 'Deja tu correo para recibir el enlace primero cuando abra el próximo menú — ¡y vota qué horneamos después!'
+            : 'Leave your email to get notified when the next menu goes live — and tell us what you want us to bake next week!';
+        }
+        renderWeeklyReviews();
+        return;
+      }
+
+      hero.style.display = 'block';
+      const dropTitle = currentLang === 'es'
+        ? (currentDrop.title_es || currentDrop.title_en)
+        : currentDrop.title_en;
+      const dayLabel = formatPickupDay(currentDrop.pickup_date, currentLang);
+      document.getElementById('wk-title').textContent = dropTitle;
+      document.getElementById('wk-subtitle').textContent = currentLang === 'es'
+        ? (currentDrop.subtitle_es || currentDrop.subtitle_en || '')
+        : (currentDrop.subtitle_en || '');
+      updateNotesFieldForDrop(currentDrop);
+
+      const heroGradient = document.getElementById('wk-hero-gradient');
+      const heroPhoto = document.getElementById('wk-hero-photo');
+      const nyeHero = document.getElementById('wk-nye-hero');
+      const titleEl = document.getElementById('wk-title');
+      const subtitleEl = document.getElementById('wk-subtitle');
+      const boxSteps = document.getElementById('wk-box-steps');
+      const itemsGridEl = document.getElementById('wk-items-grid');
+      const titleCombo = `${currentDrop.title_en || ''} ${currentDrop.title_es || ''}`;
+      const isCupcake = /cupcake/i.test(titleCombo);
+      const hasBoxes = (currentDrop.items || []).some(it => it.item_type === 'cookie_box');
+
+      if (itemsGridEl) {
+        itemsGridEl.classList.toggle('is-cookie-box-grid', hasBoxes);
+      }
+
+      if (hasBoxes && heroGradient) {
+        const gTitle = document.getElementById('wk-hero-gradient-title');
+        const gSub = document.getElementById('wk-hero-gradient-sub');
+        const gBadge = document.getElementById('wk-hero-gradient-badge');
+        const hasLeadingEmoji = /^[\p{Extended_Pictographic}]/u.test(dropTitle.trim());
+        if (gTitle) gTitle.textContent = hasLeadingEmoji ? dropTitle : `🎁 ${dropTitle}`;
+        if (gSub) {
+          gSub.textContent = currentLang === 'es'
+            ? (currentDrop.subtitle_es || 'Tú eliges los sabores — ¡repetir está permitido!')
+            : (currentDrop.subtitle_en || 'You pick the flavors — repeats welcome. All-chip if you want.');
+        }
+        if (gBadge) {
+          gBadge.textContent = currentLang === 'es'
+            ? `Recogida ${dayLabel} · Holland, MI`
+            : `Pickup ${dayLabel} · Holland, MI`;
+        }
+        heroGradient.style.display = 'block';
+        if (boxSteps) boxSteps.style.display = 'flex';
+        if (nyeHero) { nyeHero.style.display = 'none'; nyeHero.innerHTML = ''; }
+        if (heroPhoto) heroPhoto.style.display = 'none';
+        if (titleEl) titleEl.style.display = 'none';
+        if (subtitleEl) subtitleEl.style.display = 'none';
+      } else {
+        if (heroGradient) heroGradient.style.display = 'none';
+        if (boxSteps) boxSteps.style.display = 'none';
+        if (titleEl) titleEl.style.display = '';
+        if (subtitleEl) subtitleEl.style.display = '';
+
+        if (nyeHero) {
+          if (activeTheme === 'new_year' && !isCupcake) {
+            const kickerText = currentLang === 'es' ? '✦ Celebración de Año Nuevo ✦' : "✦ New Year's Celebration ✦";
+            const subText = currentLang === 'es'
+              ? `Recogida y entrega · ${dayLabel}`
+              : `Pickup & Delivery · ${dayLabel}`;
+            nyeHero.innerHTML = `
+              <svg class="wk-nye-bg-art" viewBox="0 0 1040 340" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <g stroke="#E6C26B" stroke-width="1" opacity="0.45">
+                  <line x1="520" y1="0" x2="120" y2="340"/>
+                  <line x1="520" y1="0" x2="260" y2="340"/>
+                  <line x1="520" y1="0" x2="390" y2="340"/>
+                  <line x1="520" y1="0" x2="520" y2="340"/>
+                  <line x1="520" y1="0" x2="650" y2="340"/>
+                  <line x1="520" y1="0" x2="780" y2="340"/>
+                  <line x1="520" y1="0" x2="920" y2="340"/>
+                  <circle cx="520" cy="0" r="150" fill="none"/>
+                  <circle cx="520" cy="0" r="240" fill="none" stroke-dasharray="4 8"/>
+                </g>
+                <g fill="#F4D88F">
+                  <path d="M125 78l4 11 11 4-11 4-4 11-4-11-11-4 11-4z"/>
+                  <path d="M915 72l4 12 12 4-12 4-4 12-4-12-12-4 12-4z"/>
+                  <path d="M225 235l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" opacity="0.8"/>
+                  <path d="M820 245l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" opacity="0.8"/>
+                  <circle cx="178" cy="146" r="2.5" opacity="0.7"/>
+                  <circle cx="868" cy="158" r="2.5" opacity="0.7"/>
+                  <circle cx="310" cy="82" r="2" opacity="0.55"/>
+                  <circle cx="732" cy="88" r="2" opacity="0.55"/>
+                </g>
+              </svg>
+              <div class="wk-nye-hero-inner">
+                <span class="wk-nye-kicker">${escapeHtml(kickerText)}</span>
+                <p class="wk-nye-year">2027</p>
+                <p class="wk-nye-title">${escapeHtml(dropTitle)}</p>
+                <p class="wk-nye-sub">${escapeHtml(subText)}</p>
+              </div>`;
+            nyeHero.style.display = 'block';
+          } else {
+            nyeHero.style.display = 'none';
+            nyeHero.innerHTML = '';
+          }
+        }
+
+        if (heroPhoto) {
+          const heroImg = document.getElementById('wk-hero-photo-img');
+          const heroKicker = document.getElementById('wk-hero-kicker');
+          const heroBannerTitle = document.getElementById('wk-hero-banner-title');
+          if (isCupcake) {
+            if (heroImg) {
+              heroImg.src = 'https://pub-71c703c51efd43de8dde4439bd02a8af.r2.dev/products/flash-2026-cupcake-day-hero.jpg';
+              heroImg.alt = 'Muy Rico holiday cupcakes in a window box topped with buttercream frosting and festive sprinkles';
+            }
+            if (heroKicker) {
+              heroKicker.textContent = currentLang === 'es' ? 'Solo Hoy · Cierra 9 PM' : 'Today Only · Closes 9 PM';
+            }
+            if (heroBannerTitle) {
+              heroBannerTitle.textContent = currentLang === 'es' ? 'Venta Relámpago · Día del Cupcake' : 'National Cupcake Day Flash Sale';
+            }
+            heroPhoto.style.display = 'block';
+          } else if (activeTheme === 'christmas') {
+            if (heroImg) {
+              heroImg.src = 'https://pub-71c703c51efd43de8dde4439bd02a8af.r2.dev/products/xmas-2026-studio-hero-landscape-v5.jpg';
+              heroImg.alt = 'Muy Rico Christmas treats on a wooden board: cookie pie, Muy Rico Chow, dipped sandwich cookies, cake pops, chocolate and white Rice Treats, and a chocolate chip cookie';
+            }
+            if (heroKicker) {
+              heroKicker.textContent = currentLang === 'es' ? '✦ Celebración Navideña' : '✦ Christmas Celebration';
+            }
+            if (heroBannerTitle) {
+              heroBannerTitle.textContent = `${dropTitle} · ${dayLabel}`;
+            }
+            heroPhoto.style.display = 'block';
+          } else {
+            heroPhoto.style.display = 'none';
+          }
+        }
+      }
+
+      const pill = document.getElementById('wk-status-pill');
+      const pillText = document.getElementById('wk-status-text');
+      const metaBar = document.getElementById('wk-meta-bar');
+      const state = currentDrop.state;
+
+      pill.className = 'wk-status-pill ' + (state === 'live' ? 'is-live' : state === 'coming_soon' ? 'is-soon' : 'is-closed');
+      if (state === 'live') {
+        if (activeTheme === 'christmas') {
+          pillText.textContent = currentLang === 'es' ? '🎄 VENTA NAVIDEÑA ABIERTA' : '🎄 CHRISTMAS DROP LIVE';
+        } else if (activeTheme === 'new_year') {
+          pillText.textContent = currentLang === 'es' ? '✨ VENTA DE AÑO NUEVO ABIERTA' : "✨ NEW YEAR'S DROP LIVE";
+        } else {
+          pillText.textContent = currentLang === 'es' ? 'VENTA ABIERTA' : 'DROP IS LIVE';
+        }
+        metaBar.innerHTML = `
+          <span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>
+          <span class="wk-meta-chip" id="wk-countdown-chip"></span>`;
+        startCountdown(currentDrop.closes_at, 'Closes in', 'Cierra en');
+      } else if (state === 'coming_soon') {
+        pillText.textContent = currentLang === 'es' ? 'PRÓXIMAMENTE' : 'OPENING SOON';
+        metaBar.innerHTML = `
+          <span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>
+          <span class="wk-meta-chip" id="wk-countdown-chip"></span>`;
+        startCountdown(currentDrop.opens_at, 'Opens in', 'Abre en');
+      } else if (state === 'sold_out') {
+        pillText.textContent = currentLang === 'es' ? 'AGOTADO POR AHORA' : 'SOLD OUT';
+        metaBar.innerHTML = `<span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>`;
+      } else {
+        pillText.textContent = currentLang === 'es' ? 'PEDIDOS CERRADOS' : 'ORDERS CLOSED';
+        metaBar.innerHTML = `<span class="wk-meta-chip">📅 ${escapeHtml(dayLabel)}</span>`;
+      }
+
+      if ((currentDrop.items || []).length > 0) {
+        itemsSec.style.display = 'block';
+        renderItems();
+      } else {
+        itemsSec.style.display = 'none';
+      }
+
+      if (state === 'live') {
+        if (!confirmingOrderReturn) {
+          checkoutSec.style.display = 'block';
+          waitSec.style.display = 'block';
+        }
+        if (waitHeading) {
+          waitHeading.textContent = currentLang === 'es'
+            ? '¿No ordenas hoy? Entérate primero del próximo menú'
+            : 'Not ordering today? Get next drop first';
+        }
+        if (waitCopy) {
+          waitCopy.textContent = currentLang === 'es'
+            ? 'Deja tu correo para recibir el enlace primero cuando abra el próximo menú — ¡y vota qué horneamos después!'
+            : 'Leave your email for early links when our next menu opens — and vote on what we should bake next!';
+        }
+        renderFulfillmentTabs();
+        renderSummary();
+      } else {
+        if (!confirmingOrderReturn) {
+          checkoutSec.style.display = 'none';
+          waitSec.style.display = 'block';
+        }
+        document.getElementById('wk-sticky-bar')?.classList.remove('visible');
+        if (waitHeading) {
+          waitHeading.textContent = state === 'coming_soon'
+            ? (currentLang === 'es' ? 'Avísame cuando abra este menú' : 'Get Notified When This Drop Opens')
+            : (currentLang === 'es' ? '¿Te lo perdiste? Entérate del próximo menú' : 'Missed This Week? Get Next Drop First');
+        }
+        if (waitCopy) {
+          waitCopy.textContent = currentLang === 'es'
+            ? 'Deja tu correo para recibir el enlace primero cuando abra el próximo menú — ¡y vota qué horneamos después!'
+            : 'Leave your email to get notified when the next menu goes live — and tell us what you want us to bake next week!';
+        }
+      }
+      renderWeeklyReviews();
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('wk-error-msg');
+      if (!el) return;
+      el.textContent = msg;
+      el.style.display = msg ? 'block' : 'none';
+    }
+
+    async function submitWeeklyOrder(e) {
+      e.preventDefault();
+      showError('');
+      if (!currentDrop || currentDrop.state !== 'live') return false;
+
+      const items = [
+        ...Object.entries(cartQty)
+          .filter(([, q]) => q > 0)
+          .map(([item_id, qty]) => ({ item_id, qty })),
+        ...cartLines.map(l => (
+          l.flavors
+            ? {
+                item_id: l.item_id,
+                flavors: Object.entries(l.flavors)
+                  .filter(([, q]) => (Number(q) || 0) > 0)
+                  .map(([flavor_id, qty]) => ({ flavor_id, qty: Number(qty) })),
+              }
+            : { item_id: l.item_id, pack_id: l.pack_id, qty: Number(l.qty) || 1 }
+        )),
+      ];
+
+      if (!items.length) {
+        showError(currentLang === 'es' ? 'Selecciona al menos un producto arriba.' : 'Please add at least one item from the menu above.');
+        return false;
+      }
+
+      if (fulfillmentType === 'pickup' && !selectedSlotId) {
+        showError(currentLang === 'es' ? 'Elige un horario de recogida.' : 'Please choose a pickup time wave.');
+        return false;
+      }
+
+      const rawNotes = document.getElementById('wk-notes').value.trim();
+      const sourceNote = trafficSource !== 'direct' ? `[Source: ${trafficSource}]` : '';
+      const combinedNotes = [sourceNote, rawNotes].filter(Boolean).join(' ') || null;
+
+      const payload = {
+        drop_id: currentDrop.id,
+        items,
+        fulfillment_type: fulfillmentType,
+        fulfillment_slot_id: fulfillmentType === 'pickup' ? selectedSlotId : fulfillmentType,
+        delivery_zip: fulfillmentType === 'delivery' ? document.getElementById('wk-zip').value.trim() : null,
+        delivery_address: fulfillmentType === 'delivery' ? document.getElementById('wk-address').value.trim() : null,
+        customer_name: document.getElementById('wk-name').value.trim(),
+        email: document.getElementById('wk-email').value.trim(),
+        phone: document.getElementById('wk-phone').value.trim(),
+        notes: combinedNotes,
+        marketing_opt_in: Boolean(document.getElementById('wk-marketing-optin')?.checked),
+        payment_method: selectedPaymentMethod,
+        language: currentLang,
+      };
+
+      const btn = document.getElementById('wk-submit-btn');
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(ORDER_API + '/api/weekly-drops/current/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Order creation failed');
+
+        trackWeeklyEvent('start_checkout');
+        pendingOrderId = Number(data.id);
+        submittedTotalCents = Number(data.total_cents);
+        const byId = new Map((currentDrop.items || []).map(i => [i.id, i]));
+        const summaryLines = cartLines.map(line => {
+          const it = byId.get(line.item_id);
+          if (!it) return '';
+          const nm = currentLang === 'es' ? (it.name_es || it.name_en) : it.name_en;
+          if (line.flavors) {
+            const br = formatCartLineFlavors(it, line.flavors);
+            return `1 × ${nm}${br ? ` — ${br}` : ''}`;
+          }
+          const pk = (it.packs || []).find(p => p.id === line.pack_id);
+          const pkLabel = pk ? (currentLang === 'es' ? (pk.label_es || pk.label_en) : pk.label_en) : '';
+          return `${line.qty} × ${nm}${pkLabel ? ` (${pkLabel})` : ''}`;
+        }).filter(Boolean);
+
+        lastConfirmedOrder = {
+          id: pendingOrderId,
+          pickupDate: currentDrop.pickup_date,
+          fulfillmentLabel: data.fulfillment_label,
+          totalCents: submittedTotalCents,
+          email: payload.email,
+          customerName: payload.customer_name,
+          optedIn: payload.marketing_opt_in,
+          summaryLines,
+        };
+
+        document.getElementById('wk-form-wrap').style.display = 'none';
+        document.getElementById('wk-payment-wrap').style.display = 'block';
+        document.getElementById('wk-sticky-bar').classList.remove('visible');
+        document.getElementById('wk-payment-summary').textContent =
+          (currentLang === 'es' ? 'Pedido #' : 'Order #') + pendingOrderId + ' · ' + fmtMoney(submittedTotalCents);
+
+        initPayment();
+        document.getElementById('wk-checkout-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+      return false;
+    }
+
+    function switchPaymentTab(method) {
+      selectedPaymentMethod = method === 'paypal' ? 'paypal' : 'stripe';
+      document.querySelectorAll('.payment-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.payment-panel').forEach(p => p.classList.remove('active'));
+      document.querySelector(`.payment-tab[data-method="${method}"]`)?.classList.add('active');
+      document.getElementById('panel-' + method)?.classList.add('active');
+      if (method === 'paypal' && !paypalRendered) renderPayPalButtons();
+    }
+
+    function initPayment() {
+      paymentActive = true;
+      fetch(CHECKOUT_WORKER + '/stripe-config')
+        .then(r => r.json())
+        .then(config => {
+          if (!config.publishableKey) throw new Error('Stripe unavailable');
+          stripe = Stripe(config.publishableKey);
+          return fetch(CHECKOUT_WORKER + '/create-payment-intent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId: String(pendingOrderId) }),
+          })
+          .then(r => r.json())
+          .then(data => {
+            if (!data.clientSecret) throw new Error(data.error || 'Could not start Stripe payment');
+            if (paymentElementInstance) {
+              try { paymentElementInstance.unmount(); } catch {}
+            }
+            stripeElements = stripe.elements({ clientSecret: data.clientSecret });
+            paymentElementInstance = stripeElements.create('payment');
+            paymentElementInstance.mount('#stripe-payment-element');
+
+            const payBtn = document.getElementById('stripe-pay-btn');
+            payBtn.disabled = false;
+            payBtn.onclick = async () => {
+              if (!paymentActive || !stripe || !stripeElements) return;
+              paymentActive = false;
+              payBtn.disabled = true;
+              const { error } = await stripe.confirmPayment({
+                elements: stripeElements,
+                confirmParams: {
+                  return_url: location.origin + '/weekly.html?confirming=' + pendingOrderId + '&paid=true',
+                },
+                redirect: 'if_required',
+              });
+              if (error) {
+                const errEl = document.getElementById('stripe-error');
+                errEl.textContent = error.message || 'Payment failed';
+                errEl.style.display = 'block';
+                payBtn.disabled = false;
+                paymentActive = true;
+              } else {
+                pollPaymentStatus();
+              }
+            };
+          });
+        })
+        .catch(err => {
+          const errEl = document.getElementById('stripe-error');
+          errEl.textContent = err.message;
+          errEl.style.display = 'block';
+        });
+
+      loadPayPal();
+    }
+
+    function loadPayPal() {
+      if (window.paypal) { renderPayPalButtons(); return; }
+      fetch(CHECKOUT_WORKER + '/paypal-client-id')
+        .then(r => r.json())
+        .then(j => {
+          const cid = j.clientId || 'BAAksZjUQv405OGh130edPt8VARpnP-9wmc4lJFm1w572Mvx5pm2pCu7Nsjy3HC2948Fny-rFBIfnAr4qI';
+          const s = document.createElement('script');
+          s.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(cid) +
+            '&currency=USD&intent=capture&enable-funding=venmo&locale=' + (currentLang === 'es' ? 'es_US' : 'en_US');
+          s.onload = renderPayPalButtons;
+          document.head.appendChild(s);
+        })
+        .catch(() => {});
+    }
+
+    function renderPayPalButtons() {
+      if (paypalRendered || !window.paypal || !pendingOrderId) return;
+      paypalRendered = true;
+      paypal.Buttons({
+        style: { layout: 'vertical', color: 'gold', shape: 'pill', label: 'paypal', tagline: false },
+        createOrder: (_data, actions) => actions.order.create({
+          purchase_units: [{
+            amount: { value: (submittedTotalCents / 100).toFixed(2) },
+            custom_id: String(pendingOrderId),
+            invoice_id: 'MR-' + pendingOrderId,
+          }],
+        }),
+        onApprove: (data) => {
+          fetch(CHECKOUT_WORKER + '/paypal/capture', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paypalOrderId: data.orderID, orderId: String(pendingOrderId) }),
+          })
+          .then(r => r.json())
+          .then(res => {
+            if (!res.ok) throw new Error(res.error || 'Capture failed');
+            pollPaymentStatus();
+          })
+          .catch(err => {
+            const errEl = document.getElementById('paypal-error');
+            errEl.textContent = err.message;
+            errEl.style.display = 'block';
+          });
+        },
+      }).render('#paypal-button-container');
+    }
+
+    function pollPaymentStatus() {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries++;
+        fetch(ORDER_API + '/api/orders/' + pendingOrderId + '/payment-status')
+          .then(r => r.json())
+          .then(d => {
+            if (d.payment_status === 'paid') {
+              clearInterval(timer);
+              showConfirmed();
+            } else if (tries >= 15) {
+              clearInterval(timer);
+              showConfirmed(true);
+            }
+          })
+          .catch(() => {
+            if (tries >= 15) {
+              clearInterval(timer);
+              showConfirmed(true);
+            }
+          });
+      }, 2000);
+    }
+
+    function showConfirmed(pending = false) {
+      document.getElementById('wk-payment-wrap').style.display = 'none';
+      document.getElementById('wk-form-wrap').style.display = 'none';
+      document.getElementById('wk-confirm-wrap').style.display = 'block';
+      const titleEl = document.getElementById('wk-confirm-title');
+      const detailsEl = document.getElementById('wk-confirm-details');
+
+      titleEl.textContent = pending
+        ? (currentLang === 'es' ? 'Confirmando tu pago...' : 'Confirming your payment...')
+        : (currentLang === 'es' ? '¡Pedido Confirmado!' : 'Order Confirmed!');
+
+      const info = lastConfirmedOrder || { id: pendingOrderId };
+      const summaryHtml = Array.isArray(info.summaryLines) && info.summaryLines.length
+        ? `<div style="margin:0.75rem auto;max-width:420px;text-align:left;background:#FAF6EC;border:1px solid #E4D5BC;border-radius:12px;padding:10px 14px;font-size:0.88rem;color:#5B3A29;">${info.summaryLines.map(l => `<div style="padding:2px 0;">${escapeHtml(l)}</div>`).join('')}</div>`
+        : '';
+      detailsEl.innerHTML = `
+        <p><strong>${currentLang === 'es' ? 'Pedido #' : 'Order #'}${escapeHtml(info.id)}</strong></p>
+        ${info.fulfillmentLabel ? `<p>${escapeHtml(info.fulfillmentLabel)} · ${escapeHtml(info.pickupDate || '')}</p>` : ''}
+        ${summaryHtml}
+        ${info.totalCents ? `<p style="font-size:1.15rem;font-weight:700;color:var(--forest);">${fmtMoney(info.totalCents)}</p>` : ''}
+        <p style="color:var(--color-text-muted);font-size:0.9rem;">${currentLang === 'es'
+          ? 'Te enviamos un correo con tu recibo y los detalles exactos de recogida o entrega.'
+          : 'We emailed your receipt with the exact pickup address or delivery details.'}</p>`;
+
+      renderConfirmOptIn(info);
+      cartQty = {};
+      boxDrafts = {};
+      cartLines = [];
+      packSelections = {};
+      loadWeeklyDrop();
+    }
+
+    function renderConfirmOptIn(info) {
+      const box = document.getElementById('wk-confirm-optin');
+      if (!box) return;
+      if (!info || !info.email) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      if (info.optedIn) {
+        box.className = 'wk-confirm-optin ok';
+        box.innerHTML = currentLang === 'es'
+          ? '✓ Ya estás en la lista de correo para recibir el próximo menú primero.'
+          : "✓ You're on the email list for next drop alerts.";
+        box.style.display = 'block';
+        return;
+      }
+      box.className = 'wk-confirm-optin';
+      box.innerHTML = `
+        <p style="margin:0 0 0.6rem;font-weight:700;color:var(--forest);font-size:0.92rem;">
+          ${currentLang === 'es' ? '¿Quieres recibir primero el menú de la próxima semana?' : "Want first dibs on next week's menu?"}
+        </p>
+        <button type="button" id="wk-confirm-optin-btn" class="btn btn-forest" onclick="confirmQuickOptIn()">
+          ${currentLang === 'es' ? 'Sí, avísame por correo' : 'Yes, email me next drop'}
+        </button>`;
+      box.style.display = 'block';
+    }
+
+    async function confirmQuickOptIn() {
+      const info = lastConfirmedOrder;
+      const box = document.getElementById('wk-confirm-optin');
+      const btn = document.getElementById('wk-confirm-optin-btn');
+      if (!info?.email || !box) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(ORDER_API + '/api/weekly-drops/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: info.email,
+            name: info.customerName || null,
+            drop_id: currentDrop?.id || null,
+            language: currentLang,
+          }),
+        });
+        if (!res.ok) throw new Error('Could not save');
+        info.optedIn = true;
+        renderConfirmOptIn(info);
+      } catch {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function renderWeeklyReviews() {
+      const sec = document.getElementById('wk-reviews-section');
+      const grid = document.getElementById('wk-reviews-grid');
+      if (!sec || !grid) return;
+      if (!Array.isArray(publishedReviews) || publishedReviews.length === 0 || confirmingOrderReturn) {
+        sec.style.display = 'none';
+        grid.innerHTML = '';
+        return;
+      }
+      grid.innerHTML = publishedReviews.slice(0, 3).map(t => {
+        const quote = currentLang === 'es' ? (t.quote_es || t.quote_en) : (t.quote_en || t.quote_es);
+        const author = t.author || (currentLang === 'es' ? 'Cliente de Muy Rico' : 'Muy Rico Neighbor');
+        const occasion = t.occasion ? ` · <span>${escapeHtml(t.occasion)}</span>` : '';
+        return `
+          <figure class="wk-review-card">
+            <blockquote class="wk-review-quote">“${escapeHtml(quote)}”</blockquote>
+            <figcaption class="wk-review-meta">— ${escapeHtml(author)}${occasion}</figcaption>
+          </figure>`;
+      }).join('');
+      sec.style.display = 'block';
+    }
+
+    async function loadWeeklyReviews() {
+      try {
+        const res = await fetch(ORDER_API + '/api/site');
+        if (!res.ok) return;
+        const data = await res.json();
+        publishedReviews = Array.isArray(data?.testimonials) ? data.testimonials.slice(0, 3) : [];
+        renderWeeklyReviews();
+      } catch {}
+    }
+
+    function downloadWeeklyIcs() {
+      const info = lastConfirmedOrder || {};
+      const dateStr = (info.pickupDate || currentDrop?.pickup_date || '').replace(/-/g, '');
+      if (!dateStr) return;
+      const ics = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Muy Rico Bakery//Weekly Drop//EN',
+        'BEGIN:VEVENT',
+        `UID:muyrico-weekly-${info.id || Date.now()}@muy-rico.com`,
+        `DTSTART;VALUE=DATE:${dateStr}`,
+        `SUMMARY:Muy Rico Order #${info.id || ''}`,
+        `DESCRIPTION:${(info.fulfillmentLabel || 'Muy Rico Pickup / Delivery').replace(/\n/g, ' ')}`,
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n');
+      const blob = new Blob([ics], { type: 'text/calendar' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `muy-rico-order-${info.id || 'weekly'}.ics`;
+      a.click();
+    }
+
+    async function submitNotify(e) {
+      e.preventDefault();
+      const email = document.getElementById('wk-sub-email').value.trim();
+      const voteItem = document.getElementById('wk-sub-vote').value.trim();
+      const msgEl = document.getElementById('wk-sub-msg');
+      const btn = document.getElementById('wk-sub-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch(ORDER_API + '/api/weekly-drops/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email,
+            vote_item: voteItem || null,
+            drop_id: currentDrop?.id || null,
+            language: currentLang,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not save');
+        msgEl.style.color = 'var(--forest)';
+        msgEl.textContent = currentLang === 'es'
+          ? '¡Listo! Te avisaremos en cuanto abra el próximo menú.'
+          : "You're on the list! We'll email you as soon as the next menu opens.";
+        document.getElementById('wk-notify-form').reset();
+      } catch (err) {
+        msgEl.style.color = '#8B241B';
+        msgEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+      return false;
+    }
+
+    async function loadWeeklyDrop() {
+      try {
+        const query = requestedDropId ? '?drop=' + encodeURIComponent(requestedDropId) : '';
+        const res = await fetch(ORDER_API + '/api/weekly-drops/current' + query);
+        if (!res.ok) throw new Error('Failed to load weekly drop');
+        const data = await res.json();
+        activeDrops = Array.isArray(data.active_drops)
+          ? data.active_drops
+          : (data.drop ? [data.drop] : []);
+        currentDrop = data.drop || activeDrops[0] || null;
+
+        // If the requested drop (e.g., an ended flash sale) is closed while another
+        // drop is live, automatically bring visitors straight to the open sale.
+        if (currentDrop && currentDrop.state === 'closed') {
+          const openDrop = activeDrops.find(d => d && d.id !== currentDrop.id && d.state === 'live');
+          if (openDrop) {
+            closedRedirectNotice = {
+              closedTitleEn: currentDrop.title_en || 'Flash Sale',
+              closedTitleEs: currentDrop.title_es || currentDrop.title_en || 'Venta Relámpago',
+            };
+            currentDrop = openDrop;
+            requestedDropId = '';
+            try {
+              const sp = new URLSearchParams(location.search);
+              sp.delete('drop');
+              sp.delete('sale');
+              const qs = sp.toString();
+              history.replaceState({}, '', location.pathname + (qs ? '?' + qs : ''));
+            } catch {}
+          }
+        }
+
+        if (currentDrop?.id && !confirmingOrderReturn && !trackedPageViews.has(currentDrop.id)) {
+          trackedPageViews.add(currentDrop.id);
+          trackWeeklyEvent('page_view');
+        }
+        renderSaleSwitcher();
+        renderDrop();
+      } catch {
+        document.getElementById('wk-loading').style.display = 'none';
+        document.getElementById('wk-waitlist-section').style.display = 'block';
+      }
+    }
+
+    // Mobile drawer toggle
+    (function initNav() {
+      const btn = document.getElementById('hamburger-btn');
+      const drawer = document.getElementById('mobile-nav-drawer');
+      if (btn && drawer) {
+        btn.addEventListener('click', () => {
+          const open = btn.classList.toggle('open');
+          btn.setAttribute('aria-expanded', open);
+          drawer.style.display = open ? 'flex' : 'none';
+        });
+      }
+    })();
+
+    // Init
+    setLang(currentLang);
+    loadWeeklyReviews();
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('confirming')) {
+      confirmingOrderReturn = true;
+      pendingOrderId = Number(qs.get('confirming'));
+      document.getElementById('wk-loading').style.display = 'none';
+      document.getElementById('wk-checkout-section').style.display = 'block';
+      document.getElementById('wk-form-wrap').style.display = 'none';
+      document.getElementById('wk-payment-wrap').style.display = 'none';
+      document.getElementById('wk-confirm-wrap').style.display = 'block';
+      document.getElementById('wk-confirm-title').textContent =
+        currentLang === 'es' ? 'Confirmando tu pago...' : 'Confirming your payment...';
+      document.getElementById('wk-confirm-details').innerHTML =
+        `<p><strong>${currentLang === 'es' ? 'Pedido #' : 'Order #'}${escapeHtml(pendingOrderId)}</strong></p>` +
+        `<p style="color:var(--color-text-muted);font-size:0.9rem;">${currentLang === 'es'
+          ? 'Verificando tu pago con Stripe...'
+          : 'Verifying your payment with Stripe...'}</p>`;
+      pollPaymentStatus();
+      history.replaceState({}, '', location.pathname);
+    } else {
+      loadWeeklyDrop();
+    }
+  </script>
+  <script src="/chat-widget.js" defer></script>
+</body>
+</html>
