@@ -775,6 +775,7 @@
       <a href="order.html" class="active" data-es="Ordenar" data-en="Order">Order</a>
       <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
       <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
       <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
     </div>
     <div class="mobile-nav-bottom">
@@ -801,6 +802,7 @@
         <a href="order.html" class="active" data-es="Menú" data-en="Menu">Menu</a>
         <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
       <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+        <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
         <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
       </nav>
       <div class="masthead-actions">
@@ -957,7 +959,7 @@
           </article>
 
           <article class="product-tile reveal has-hero has-packs" id="tile-prod_bolillos" data-category="Bread" data-name="Bolillos" data-name-en="Bolillos" data-price="2.00" data-icon="bolillos.svg" data-toast-emoji="bolillos.svg" data-has-packs="1" data-pack-price="8" data-pack-qty="4" data-pack-label="Pack of 4">
-            <div class="tile-hero"><span class="cart-badge-tile">✓ <span class="lang-fade" data-es="En carrito" data-en="In cart">In cart</span></span><img class="tile-hero-img" src="menu-bolillos.webp" alt="Bolillos" loading="lazy"/></div>
+            <div class="tile-hero"><span class="cart-badge-tile">✓ <span class="lang-fade" data-es="En carrito" data-en="In cart">In cart</span></span><img class="tile-hero-img" src="menu-bolillos.webp?v=2" alt="Bolillos" loading="lazy"/></div>
             <h3 class="tile-title lang-fade" data-es="Bolillos" data-en="Bolillos">Bolillos</h3>
             <p class="tile-desc lang-fade"
                data-es="Este pan de inspiración mexicano-francesa tiene una corteza crujiente y un centro suave. Estos bolillos son perfectos para todas tus necesidades de sándwich/torta. Pero seamos sinceros, calienta ese bolillo, úntale mantequilla y deja que la felicidad te invada."
@@ -1388,12 +1390,12 @@
             </div>
 
             <div class="payment-options">
-              <div class="payment-tabs">
+              <div class="payment-tabs" id="order-payment-tabs" style="display:none">
                 <button type="button" class="payment-tab active" data-method="card" onclick="switchPaymentTab('card')">
                   <span class="ui-icon"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,48H32A16,16,0,0,0,16,64V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48Zm0,16V88H32V64Zm0,128H32V104H224v88Zm-16-24a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h32A8,8,0,0,1,208,168Zm-64,0a8,8,0,0,1-8,8H120a8,8,0,0,1,0-16h16A8,8,0,0,1,144,168Z"/></svg></span>
-                  <span class="lang-fade" data-es="Tarjeta" data-en="Card">Tarjeta</span>
+                  <span class="lang-fade" data-es="Tarjeta / Apple Pay" data-en="Card / Apple Pay">Tarjeta / Apple Pay</span>
                 </button>
-                <button type="button" class="payment-tab" data-method="paypal" onclick="switchPaymentTab('paypal')">
+                <button type="button" class="payment-tab" data-method="paypal" id="tab-paypal" onclick="switchPaymentTab('paypal')" style="display:none">
                   <span class="ui-icon"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,64H56a8,8,0,0,1,0-16H192a8,8,0,0,0,0-16H56A24,24,0,0,0,32,56V184a24,24,0,0,0,24,24H216a16,16,0,0,0,16-16V80A16,16,0,0,0,216,64Zm0,128H56a8,8,0,0,1-8-8V78.63A23.84,23.84,0,0,0,56,80H216Zm-48-60a12,12,0,1,1,12,12A12,12,0,0,1,168,132Z"/></svg></span>
                   <span>PayPal / Venmo</span>
                 </button>
@@ -1459,6 +1461,7 @@
           <a href="order.html" data-es="Menú" data-en="Menu">Menu</a>
           <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
       <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+          <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
           <a href="index.html#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
         </nav>
         <div class="footer-connect">
@@ -1500,6 +1503,32 @@
     // Orders API — auto-detect local dev vs production
     const isDev = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     const ORDER_API = isDev ? 'http://localhost:8787' : 'https://muy-rico-orders-api.bexgarcia0208.workers.dev';
+
+    // Storefront Mode gate: when weekly_only is active (and not previewing full menu
+    // or returning from a Stripe redirect), route everyday order traffic to weekly.html.
+    (function checkStorefrontMode() {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.has('confirming') || qs.get('paid') === 'true' || qs.get('preview_full') === '1') return;
+      fetch(ORDER_API + '/api/weekly-drops/current')
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (!data) return;
+          if (data.storefront_mode === 'weekly_only') {
+            window.location.replace('weekly.html');
+            return;
+          }
+          if (data.storefront_mode === 'both' && data.drop) {
+            const mainEl = document.getElementById('main-content');
+            if (!mainEl) return;
+            const bar = document.createElement('div');
+            bar.style.cssText = 'background:#1E4636;color:#FAF6EC;padding:12px 18px;border-radius:14px;margin:12px auto 0;max-width:960px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:0.9rem;';
+            bar.innerHTML = '<span><strong>Weekly Bake Drop:</strong> ' + escapeHtml(data.drop.title_en || 'This Week\'s Bake') + '</span>' +
+              '<a href="weekly.html" style="background:#FAF6EC;color:#1E4636;padding:6px 14px;border-radius:999px;font-weight:700;text-decoration:none;font-size:0.82rem;">View Weekly Drop →</a>';
+            mainEl.insertBefore(bar, mainEl.firstChild);
+          }
+        })
+        .catch(() => {});
+    })();
 
     // Prevent customers from placing an order for a date in the past. The server
     // (orders/workers/order-date.js) enforces the same rule; this makes the input
@@ -1889,7 +1918,7 @@
       paypalRendered = true;
       try {
         paypal.Buttons({
-          style: { layout: 'horizontal', color: 'gold', shape: 'pill', label: 'paypal', tagline: false },
+          style: { layout: 'vertical', color: 'gold', shape: 'pill', label: 'paypal', tagline: false },
           createOrder: function (_data, actions) {
             // Read module-level values at click time (fresh after edit-info resubmit)
             const totalStr = (submittedTotalCents / 100).toFixed(2);
@@ -1938,21 +1967,41 @@
       }
     }
 
+    function syncOrderPaymentTabsVisibility() {
+      const tabsWrap = document.getElementById('order-payment-tabs');
+      const ppTab = document.getElementById('tab-paypal');
+      const manualTab = document.getElementById('tab-manual');
+      if (!tabsWrap) return;
+      const ppVisible = ppTab && ppTab.style.display !== 'none';
+      const manualVisible = manualTab && manualTab.style.display !== 'none';
+      tabsWrap.style.display = (ppVisible || manualVisible) ? '' : 'none';
+    }
+
     function loadPayPal() {
-      if (window.paypal) { renderPayPalButtons(); return; }
-      let clientId = 'BAAksZjUQv405OGh130edPt8VARpnP-9wmc4lJFm1w572Mvx5pm2pCu7Nsjy3HC2948Fny-rFBIfnAr4qI';
+      const ppTab = document.getElementById('tab-paypal');
       fetch(CHECKOUT_WORKER + '/paypal-client-id')
         .then(r => r.json())
         .then(j => {
-          if (j.clientId) clientId = j.clientId;
-        })
-        .catch(() => {})
-        .finally(() => {
+          const enabled = Boolean(j && j.enabled !== false && j.clientId);
+          if (!enabled) {
+            if (ppTab) ppTab.style.display = 'none';
+            syncOrderPaymentTabsVisibility();
+            if (selectedPaymentMethod === 'paypal') switchPaymentTab('card');
+            return;
+          }
+          if (ppTab) ppTab.style.display = '';
+          syncOrderPaymentTabsVisibility();
+          if (window.paypal) { renderPayPalButtons(); return; }
           var script = document.createElement('script');
-          script.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(clientId) +
-            '&currency=USD&locale=' + (currentLang === 'es' ? 'es_ES' : 'en_US');
+          script.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(j.clientId) +
+            '&currency=USD&intent=capture&enable-funding=venmo&locale=' + (currentLang === 'es' ? 'es_US' : 'en_US');
           script.onload = renderPayPalButtons;
           document.head.appendChild(script);
+        })
+        .catch(() => {
+          if (ppTab) ppTab.style.display = 'none';
+          syncOrderPaymentTabsVisibility();
+          if (selectedPaymentMethod === 'paypal') switchPaymentTab('card');
         });
     }
 
@@ -2205,8 +2254,9 @@
       const showVenmo = !!(am && am.venmo);
       const cashtag = data && data.cashtag;
       const venmo = data && data.venmoHandle;
-      if(!showCashapp && !showVenmo){ tab.style.display='none'; return; }
+      if(!showCashapp && !showVenmo){ tab.style.display='none'; syncOrderPaymentTabsVisibility(); return; }
       tab.style.display='';
+      syncOrderPaymentTabsVisibility();
       let html = '';
       if(showCashapp && cashtag){
         html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #e3dcd2;border-radius:10px;background:#fff;margin-bottom:8px">'
@@ -2760,5 +2810,6 @@
       });
     }
   </script>
+  <script src="/chat-widget.js" defer></script>
 </body>
 </html>

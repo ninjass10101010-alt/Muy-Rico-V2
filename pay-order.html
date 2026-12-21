@@ -40,7 +40,7 @@
   .mode { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1.5px solid rgba(30,70,54,.32); border-radius: 14px; margin-bottom: 8px; font-size: 14px; cursor: pointer; color: #5A7066; min-height: 44px; }
   .mode input { accent-color: #1E4636; margin: 0; width: 18px; height: 18px; }
   .mode input:checked + span { font-weight: 700; color: #1E4636; }
-  #paypal-area { min-height: 44px; }
+  #paypal-area:not(:empty) { min-height: 44px; }
   .msg { text-align: center; padding: 8px 0 0; }
   .msg.ok h1 { color: #1E4636; }
   .msg.err h1 { color: #A24437; }
@@ -241,7 +241,7 @@ async function renderPayPal() {
         paypalScriptReady = (async () => {
           const cfg = await (await fetch(`${WORKER}/paypal-client-id`)).json();
           if (!cfg.clientId) throw new Error('no paypal client id');
-          await loadScript(`https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.clientId)}&currency=USD&intent=capture`);
+          await loadScript(`https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.clientId)}&currency=USD&intent=capture&enable-funding=venmo`);
         })();
       }
       await paypalScriptReady;

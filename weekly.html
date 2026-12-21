@@ -2361,9 +2361,9 @@
             Your batch and pickup slot are held for 15 minutes while you complete payment.
           </p>
 
-          <div class="payment-tabs">
+          <div class="payment-tabs" id="wk-payment-tabs" style="display:none;">
             <button type="button" class="payment-tab active" data-method="card" onclick="switchPaymentTab('card')">
-              <span class="lang-fade" data-es="Tarjeta / Apple Pay" data-en="Card / Apple Pay">Card / Apple Pay</span>
+              <span class="lang-fade" data-es="Tarjeta / Apple Pay / Cash App" data-en="Card / Apple Pay / Cash App">Card / Apple Pay / Cash App</span>
             </button>
             <button type="button" class="payment-tab" data-method="paypal" onclick="switchPaymentTab('paypal')">
               <span>PayPal / Venmo</span>
@@ -2371,6 +2371,11 @@
           </div>
 
           <div class="payment-panel active" id="panel-card">
+            <p style="margin:0 0 0.75rem;font-size:0.82rem;color:var(--color-text-muted);font-weight:600;" class="lang-fade"
+               data-es="Aceptamos Tarjeta, Apple Pay, Cash App Pay, Google Pay y Link."
+               data-en="Pay securely with Card, Apple Pay, Cash App Pay, Google Pay, or Link.">
+              Pay securely with Card, Apple Pay, Cash App Pay, Google Pay, or Link.
+            </p>
             <div id="stripe-payment-element"></div>
             <button type="button" id="stripe-pay-btn" class="btn btn-coral btn-lg" style="width:100%;margin-top:1rem;" disabled>
               <span class="lang-fade" data-es="Pagar Ahora" data-en="Pay Now">Pay Now</span>
@@ -2567,6 +2572,7 @@
     let stripeElements = null;
     let paymentElementInstance = null;
     let paymentActive = true;
+    let paypalEnabled = false;
     let paypalRendered = false;
     let countdownTimer = null;
     let showcaseTriggers = [];
@@ -4433,22 +4439,34 @@
     }
 
     function loadPayPal() {
-      if (window.paypal) { renderPayPalButtons(); return; }
+      const tabs = document.getElementById('wk-payment-tabs');
       fetch(CHECKOUT_WORKER + '/paypal-client-id')
         .then(r => r.json())
         .then(j => {
-          const cid = j.clientId || 'BAAksZjUQv405OGh130edPt8VARpnP-9wmc4lJFm1w572Mvx5pm2pCu7Nsjy3HC2948Fny-rFBIfnAr4qI';
+          const enabled = Boolean(j && j.enabled !== false && j.clientId);
+          paypalEnabled = enabled;
+          if (!enabled) {
+            if (tabs) tabs.style.display = 'none';
+            if (selectedPaymentMethod === 'paypal') switchPaymentTab('card');
+            return;
+          }
+          if (tabs) tabs.style.display = 'flex';
+          if (window.paypal) { renderPayPalButtons(); return; }
           const s = document.createElement('script');
-          s.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(cid) +
+          s.src = 'https://www.paypal.com/sdk/js?client-id=' + encodeURIComponent(j.clientId) +
             '&currency=USD&intent=capture&enable-funding=venmo&locale=' + (currentLang === 'es' ? 'es_US' : 'en_US');
           s.onload = renderPayPalButtons;
           document.head.appendChild(s);
         })
-        .catch(() => {});
+        .catch(() => {
+          paypalEnabled = false;
+          if (tabs) tabs.style.display = 'none';
+          if (selectedPaymentMethod === 'paypal') switchPaymentTab('card');
+        });
     }
 
     function renderPayPalButtons() {
-      if (paypalRendered || !window.paypal || !pendingOrderId) return;
+      if (!paypalEnabled || paypalRendered || !window.paypal || !pendingOrderId) return;
       paypalRendered = true;
       paypal.Buttons({
         style: { layout: 'vertical', color: 'gold', shape: 'pill', label: 'paypal', tagline: false },
@@ -4475,6 +4493,15 @@
             errEl.textContent = err.message;
             errEl.style.display = 'block';
           });
+        },
+        onError: () => {
+          const errEl = document.getElementById('paypal-error');
+          if (errEl) {
+            errEl.textContent = currentLang === 'es'
+              ? 'PayPal/Venmo no está disponible temporalmente. Por favor usa Tarjeta, Apple Pay o Cash App Pay.'
+              : 'PayPal/Venmo is temporarily unavailable — please use Card, Apple Pay, or Cash App Pay.';
+            errEl.style.display = 'block';
+          }
         },
       }).render('#paypal-button-container');
     }

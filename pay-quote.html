@@ -25,7 +25,16 @@
   .lang button.on { background: #1E4636; color: #FAF6EC; border-color: #1E4636; }
   table.items { width: 100%; border-collapse: collapse; margin: 12px 0; }
   table.items td { padding: 8px; border-bottom: 1px solid rgba(30,70,54,.16); font-size: 14px; }
-  table.items td:last-child { text-align: center; white-space: nowrap; color: #5A7066; }
+  table.items td.qty-col { text-align: center; white-space: nowrap; color: #5A7066; }
+  table.items td.price-col { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; color: #1E4636; }
+  .accessories-box { background: #FAF6EC; border: 1px solid rgba(30,70,54,.16); border-radius: 14px; padding: 14px; margin: 14px 0; }
+  .accessories-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #1E4636; margin: 0 0 4px; }
+  .accessories-sub { font-size: 12px; color: #5A7066; margin: 0 0 10px; line-height: 1.4; }
+  .acc-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(30,70,54,.10); }
+  .acc-row:first-of-type { border-top: 0; padding-top: 2px; }
+  .acc-name { font-size: 14px; font-weight: 600; color: #243B30; }
+  .acc-reason { font-size: 12px; color: #5A7066; margin-top: 2px; line-height: 1.4; }
+  .acc-price { font-size: 14px; font-weight: 700; color: #1E4636; white-space: nowrap; font-variant-numeric: tabular-nums; }
   table.totals { width: 100%; border-collapse: collapse; background: #F2ECDD; border-radius: 14px; margin: 16px 0 20px; }
   table.totals td { padding: 10px 14px; font-size: 14px; color: #5A7066; }
   table.totals td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
@@ -38,7 +47,7 @@
   .mode { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1.5px solid rgba(30,70,54,.32); border-radius: 14px; margin-bottom: 8px; font-size: 14px; cursor: pointer; color: #5A7066; min-height: 44px; }
   .mode input { accent-color: #1E4636; margin: 0; width: 18px; height: 18px; }
   .mode input:checked + span { font-weight: 700; color: #1E4636; }
-  #paypal-area { min-height: 44px; }
+  #paypal-area:not(:empty) { min-height: 44px; }
   .msg { text-align: center; padding: 8px 0 0; }
   .msg.ok h1 { color: #1E4636; }
   .msg.err h1 { color: #A24437; }
@@ -47,6 +56,11 @@
   @keyframes sp { to { transform: rotate(360deg); } }
   .foot { text-align: center; color: #5A7066; font-size: 12px; margin-top: 24px; }
   .foot a { color: #43685A; text-decoration: underline; text-underline-offset: 3px; }
+  .contact-phone { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: #FAF6EC; border: 1px solid rgba(30,70,54,.16); text-align: center; }
+  .contact-phone-label { font-size: 12.5px; color: #43685A; margin: 0 0 8px; line-height: 1.4; }
+  .phone-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .phone-pill { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 15px; border-radius: 999px; border: 1.5px solid rgba(30,70,54,.32); background: #FFFDF7; color: #1E4636; font-size: 13px; font-weight: 700; text-decoration: none; transition: background .2s, border-color .2s; }
+  .phone-pill:hover { border-color: #1E4636; background: #F4EDE0; }
 </style>
 </head>
 <body>
@@ -72,27 +86,45 @@ const PAID_FLAG = params.get('paid') === 'stripe';
 const STR = {
   en: {
     loading: 'Loading…', hi: (n) => `Hi ${n},`, quoteHash: (id) => `Quote #${id}`,
-    total: 'Total', deposit: 'Deposit due now (50%)', balance: 'Balance at pickup',
+    total: 'Total', deposit: (p) => `Deposit due now (${p}%)`, balance: 'Balance at pickup',
+    dueNow: 'Due now (payment in full)',
+    accessoriesTitle: 'Accessories & Custom Extras',
+    accessoriesNote: 'Additional items, custom toppers, and specialty materials included in your quote:',
+    productsSubtotal: 'Products subtotal', accessoriesSubtotal: 'Accessories & extras',
+    discount: 'Discount', adjustment: 'Custom adjustment',
     payCard: (amt) => `Pay ${amt} by Card`, or: 'or', confirming: 'Confirming your payment…',
     confirmLong: 'Still confirming — you will receive a confirmation email shortly.',
-    successT: 'Deposit received!', successB: 'Your date is secured. We just emailed your confirmation — see you soon!',
-    alreadyT: 'Deposit already received', alreadyB: 'Thank you! This quote is already paid — no further action needed.',
-    invalidT: 'Link not available', invalidB: 'This payment link is invalid or no longer active. Please contact us and we will help you.',
+    successT: 'Deposit received!', successFullT: 'Payment received!', successB: 'Your date is secured. We just emailed your confirmation — see you soon!',
+    alreadyT: 'Payment already received', alreadyB: 'Thank you! This quote is already paid — no further action needed.',
+    invalidT: 'Link not available', invalidB: 'This payment link is invalid or no longer active. Call or text us anytime at (616) 218-3582 and we will help you.',
     errPay: 'Payment could not be completed. Please try again or contact us.',
     processing: 'Processing…', secure: 'Secure payment via Stripe & PayPal',
     fullLabel: (amt) => `Pay in full — ${amt}`,
+    askQuestion: 'Have a question or want to tweak something? Message Jeff & Bex →',
+    callTextPrompt: 'Or call or text us anytime about your quote:',
+    callBtn: 'Call (616) 218-3582',
+    textBtn: 'Text Us',
   },
   es: {
     loading: 'Cargando…', hi: (n) => `Hola ${n},`, quoteHash: (id) => `Cotización #${id}`,
-    total: 'Total', deposit: 'Depósito a pagar ahora (50%)', balance: 'Restante al recoger',
+    total: 'Total', deposit: (p) => `Depósito a pagar ahora (${p}%)`, balance: 'Restante al recoger',
+    dueNow: 'A pagar ahora (pago completo)',
+    accessoriesTitle: 'Accesorios y Extras Personalizados',
+    accessoriesNote: 'Artículos adicionales, toppers personalizados y materiales especiales incluidos en tu cotización:',
+    productsSubtotal: 'Subtotal de productos', accessoriesSubtotal: 'Accesorios y extras',
+    discount: 'Descuento', adjustment: 'Ajuste',
     payCard: (amt) => `Pagar ${amt} con tarjeta`, or: 'o', confirming: 'Confirmando tu pago…',
     confirmLong: 'Seguimos confirmando — recibirás un correo de confirmación en breve.',
-    successT: '¡Depósito recibido!', successB: 'Tu fecha quedó apartada. Acabamos de enviarte la confirmación — ¡hasta pronto!',
-    alreadyT: 'Depósito ya recibido', alreadyB: '¡Gracias! Esta cotización ya fue pagada — no necesitas hacer nada más.',
-    invalidT: 'Enlace no disponible', invalidB: 'Este enlace de pago no es válido o ya no está activo. Contáctanos y con gusto te ayudamos.',
+    successT: '¡Depósito recibido!', successFullT: '¡Pago recibido!', successB: 'Tu fecha quedó apartada. Acabamos de enviarte la confirmación — ¡hasta pronto!',
+    alreadyT: 'Pago ya recibido', alreadyB: '¡Gracias! Esta cotización ya fue pagada — no necesitas hacer nada más.',
+    invalidT: 'Enlace no disponible', invalidB: 'Este enlace de pago no es válido o ya no está activo. Llámanos o envíanos texto en cualquier momento al (616) 218-3582 y con gusto te ayudamos.',
     errPay: 'No se pudo completar el pago. Intenta de nuevo o contáctanos.',
     processing: 'Procesando…', secure: 'Pago seguro con Stripe y PayPal',
     fullLabel: (amt) => `Pago completo — ${amt}`,
+    askQuestion: '¿Tienes preguntas o quieres ajustar algo? Escribir a Jeff y Bex →',
+    callTextPrompt: 'O llámanos o envíanos texto en cualquier momento sobre tu cotización:',
+    callBtn: 'Llamar (616) 218-3582',
+    textBtn: 'Enviar texto',
   },
 };
 let lang = 'es';
@@ -112,13 +144,24 @@ function paintLangButtons() {
 
 function esc(s) { const d = document.createElement('div'); d.textContent = String(s ?? ''); return d.innerHTML; }
 
+function phoneContactHtml(s) {
+  return `
+    <div class="contact-phone">
+      <p class="contact-phone-label">${esc(s.callTextPrompt)}</p>
+      <div class="phone-pills">
+        <a class="phone-pill" href="tel:+16162183582">${esc(s.callBtn)}</a>
+        <a class="phone-pill" href="sms:+16162183582">${esc(s.textBtn)}</a>
+      </div>
+    </div>`;
+}
+
 function render() {
   const app = document.getElementById('app');
   const s = t();
   if (state === 'loading') {
     app.innerHTML = `<p class="msg muted"><span class="spin"></span>${esc(s.loading)}</p>`;
   } else if (state === 'invalid') {
-    app.innerHTML = `<div class="msg err"><h1>${esc(s.invalidT)}</h1><p class="muted">${esc(s.invalidB)}</p></div>`;
+    app.innerHTML = `<div class="msg err"><h1>${esc(s.invalidT)}</h1><p class="muted">${esc(s.invalidB)}</p></div>${phoneContactHtml(s)}`;
   } else if (state === 'already') {
     app.innerHTML = `<div class="msg ok"><h1>${esc(s.alreadyT)}</h1><p class="muted">${esc(s.alreadyB)}</p></div>`;
   } else if (state === 'confirming') {
@@ -126,7 +169,7 @@ function render() {
   } else if (state === 'confirm-timeout') {
     app.innerHTML = `<div class="msg ok"><h1>✓</h1><p class="muted">${esc(s.confirmLong)}</p></div>`;
   } else if (state === 'success') {
-    app.innerHTML = `<div class="msg ok"><h1>${esc(s.successT)}</h1><p class="muted">${esc(s.successB)}</p></div>`;
+    app.innerHTML = `<div class="msg ok"><h1>${esc(paidFull() ? s.successFullT : s.successT)}</h1><p class="muted">${esc(s.successB)}</p></div>`;
   } else if (state === 'pay-error') {
     app.innerHTML = `<div class="msg err"><p class="muted">${esc(s.errPay)}</p></div>` + payBody();
     wirePayButtons();
@@ -138,8 +181,50 @@ function render() {
 
 function payBody() {
   const s = t();
-  const itemsRows = (quote.items || []).map(i =>
-    `<tr><td>${esc(i.name)}</td><td>×${esc(i.qty)}</td></tr>`).join('');
+  const items = quote.items || [];
+  const accessories = quote.accessories || [];
+  const hasPrices = items.some(i => i.price_cents != null);
+  const hasAcc = accessories.length > 0;
+  const showPriceCol = hasPrices || hasAcc;
+
+  const itemsRows = items.map(i =>
+    `<tr><td>${esc(i.name)}</td><td class="qty-col">×${esc(i.qty)}</td>${showPriceCol ? `<td class="price-col">${i.price_cents != null ? money(i.price_cents) : '—'}</td>` : ''}</tr>`).join('');
+
+  const accRows = accessories.map(a => {
+    const qty = Math.max(1, Number(a.qty) || 1);
+    const lineCents = a.line_total_cents != null ? a.line_total_cents : qty * (Number(a.unit_price_cents) || 0);
+    const nm = lang === 'en' ? a.name : (a.name_es || a.name);
+    const reason = lang === 'en' ? (a.reason || a.reason_es || '') : (a.reason_es || a.reason || '');
+    return `
+      <div class="acc-row">
+        <div>
+          <div class="acc-name">${esc(nm)}${qty > 1 ? ` ×${esc(qty)}` : ''}</div>
+          ${reason ? `<div class="acc-reason">${esc(reason)}</div>` : ''}
+        </div>
+        <div class="acc-price">+${money(lineCents)}</div>
+      </div>`;
+  }).join('');
+
+  const accBox = hasAcc ? `
+    <div class="accessories-box">
+      <div class="accessories-title">${esc(s.accessoriesTitle)}</div>
+      <p class="accessories-sub">${esc(s.accessoriesNote)}</p>
+      ${accRows}
+    </div>` : '';
+
+  const subtotalRows = [];
+  if (hasPrices && hasAcc && quote.items_subtotal_cents != null) {
+    subtotalRows.push(`<tr><td>${esc(s.productsSubtotal)}</td><td>${money(quote.items_subtotal_cents)}</td></tr>`);
+    subtotalRows.push(`<tr><td>${esc(s.accessoriesSubtotal)}</td><td>+${money(quote.accessories_subtotal_cents || 0)}</td></tr>`);
+  } else if (!hasPrices && hasAcc && quote.total_cents >= (quote.accessories_subtotal_cents || 0)) {
+    subtotalRows.push(`<tr><td>${esc(s.productsSubtotal)}</td><td>${money(quote.total_cents - (quote.accessories_subtotal_cents || 0))}</td></tr>`);
+    subtotalRows.push(`<tr><td>${esc(s.accessoriesSubtotal)}</td><td>+${money(quote.accessories_subtotal_cents || 0)}</td></tr>`);
+  }
+  if (hasPrices && quote.adjustment_cents) {
+    const isDisc = quote.adjustment_cents < 0;
+    subtotalRows.push(`<tr><td>${esc(isDisc ? s.discount : s.adjustment)}</td><td>${isDisc ? '-' : '+'}${money(Math.abs(quote.adjustment_cents))}</td></tr>`);
+  }
+
   const btnLabel = paying
     ? `<span class="spin" style="border-color:rgba(250,246,236,.3);border-top-color:#FAF6EC"></span>${esc(s.processing)}`
     : esc(s.payCard(money(chargeCents())));
@@ -147,31 +232,44 @@ function payBody() {
     <h1>${esc(s.quoteHash(quote.id))}</h1>
     <p class="sub">${esc(s.hi(quote.customer_name))}</p>
     ${itemsRows ? `<table class="items">${itemsRows}</table>` : ''}
+    ${accBox}
     <table class="totals">
+      ${subtotalRows.join('')}
       <tr><td>${esc(s.total)}</td><td>${money(quote.total_cents)}</td></tr>
-      <tr class="hi"><td>${esc(s.deposit)}</td><td>${money(quote.deposit_cents)}</td></tr>
-      <tr><td>${esc(s.balance)}</td><td>${money(quote.balance_cents)}</td></tr>
+      ${fullOnly() ? `<tr class="hi"><td>${esc(s.dueNow)}</td><td>${money(quote.total_cents)}</td></tr>` : `
+      <tr class="hi"><td>${esc(s.deposit(depositPct()))}</td><td>${money(quote.deposit_cents)}</td></tr>
+      <tr><td>${esc(s.balance)}</td><td>${money(quote.balance_cents)}</td></tr>`}
     </table>
-    <div class="mode-group">
-      <label class="mode"><input type="radio" name="paymode" value="deposit" ${payMode === 'deposit' ? 'checked' : ''}><span>${esc(s.deposit)} · ${money(quote.deposit_cents)}</span></label>
+    ${fullOnly() ? '' : `<div class="mode-group">
+      <label class="mode"><input type="radio" name="paymode" value="deposit" ${payMode === 'deposit' ? 'checked' : ''}><span>${esc(s.deposit(depositPct()))} · ${money(quote.deposit_cents)}</span></label>
       <label class="mode"><input type="radio" name="paymode" value="full" ${payMode === 'full' ? 'checked' : ''}><span>${esc(s.fullLabel(money(quote.total_cents)))}</span></label>
-    </div>
+    </div>`}
     <button class="btn-pay" id="btnCard" ${paying ? 'disabled' : ''}>${btnLabel}</button>
     <div class="divider" id="or-divider" style="display:none">${esc(s.or)}</div>
     <div id="paypal-area"></div>
-    <p class="msg muted"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" style="vertical-align:-1px;margin-right:4px"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>${esc(s.secure)}</p>`;
+    <p class="msg muted"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" style="vertical-align:-1px;margin-right:4px"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>${esc(s.secure)}</p>
+    <p class="msg" style="margin-top:12px;"><a href="/quote-reply.html?quote=${encodeURIComponent(QUOTE_ID)}&t=${encodeURIComponent(TOKEN)}" style="color:#1E4636;font-size:13.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;">${esc(s.askQuestion)}</a></p>
+    ${phoneContactHtml(s)}`;
 }
 
 let state = 'loading';
 let payMode = 'deposit';
 let paying = false;
 function chargeCents() { return payMode === 'full' ? quote.total_cents : quote.deposit_cents; }
+// Payment terms come from the quote (set by the bakery). Older payloads lack
+// them, so fall back to the original 50% deposit behavior.
+function depositPct() { return Number(quote && quote.deposit_percent) || 50; }
+function fullOnly() {
+  return !!quote && (quote.full_payment_required === true || Number(quote.deposit_cents) >= Number(quote.total_cents));
+}
+function paidFull() { return payMode === 'full' || fullOnly(); }
 
 async function loadQuote() {
   try {
     const res = await fetch(`${WORKER}/quote/${encodeURIComponent(QUOTE_ID)}/payable?t=${encodeURIComponent(TOKEN)}`);
     if (!res.ok) { state = 'invalid'; render(); return; }
     quote = await res.json();
+    payMode = fullOnly() ? 'full' : 'deposit';
     setLangSilently(quote.language === 'en' ? 'en' : 'es');
     paintLangButtons();
     if (quote.deposit_paid || quote.status === 'converted') { state = 'already'; }
@@ -244,7 +342,7 @@ async function renderPayPal() {
         paypalScriptReady = (async () => {
           const cfg = await (await fetch(`${WORKER}/paypal-client-id`)).json();
           if (!cfg.clientId) throw new Error('no paypal client id');
-          await loadScript(`https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.clientId)}&currency=USD&intent=capture`);
+          await loadScript(`https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.clientId)}&currency=USD&intent=capture&enable-funding=venmo`);
         })();
       }
       await paypalScriptReady;
@@ -296,5 +394,6 @@ render();
 if (state !== 'invalid') loadQuote();
 paintLangButtons();
 </script>
+<script src="/chat-widget.js" defer></script>
 </body>
 </html>

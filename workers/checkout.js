@@ -45,7 +45,8 @@ export default {
         return await handleOrderPayPalCapture(request, env);
       }
       if (path === "/paypal-client-id" && request.method === "GET") {
-        return json({ clientId: env.PAYPAL_CLIENT_ID || "" });
+        const enabled = String(env.PAYPAL_ENABLED ?? "1").trim() !== "0";
+        return json({ clientId: enabled ? (env.PAYPAL_CLIENT_ID || "") : "", enabled });
       }
       if (path === "/webhook/stripe" && request.method === "POST") {
         return await handleStripeWebhook(request, env);
@@ -67,6 +68,36 @@ export default {
       }
       if (path === "/paypal/capture" && request.method === "POST") {
         return await handlePayPalCapture(request, env);
+      }
+      if (path === "/terminal/config" && request.method === "GET") {
+        return handleTerminalConfig(request, env);
+      }
+      if (path === "/terminal/readers" && request.method === "GET") {
+        return await handleTerminalListReaders(request, url, env);
+      }
+      if (path === "/terminal/readers" && request.method === "POST") {
+        return await handleTerminalRegisterReader(request, env);
+      }
+      if (path === "/terminal/process-payment" && request.method === "POST") {
+        return await handleTerminalProcessPayment(request, env);
+      }
+      if (path === "/terminal/payment-status" && request.method === "GET") {
+        return await handleTerminalPaymentStatus(request, url, env);
+      }
+      if (path === "/terminal/cancel-action" && request.method === "POST") {
+        return await handleTerminalCancelAction(request, env);
+      }
+      if (path === "/terminal/simulate-present" && request.method === "POST") {
+        return await handleTerminalSimulatePresent(request, env);
+      }
+      if (path === "/terminal/tipping-config" && request.method === "GET") {
+        return await handleTerminalGetTippingConfig(request, url, env);
+      }
+      if (path === "/terminal/tipping-config" && request.method === "POST") {
+        return await handleTerminalSyncTippingConfig(request, env);
+      }
+      if (path === "/stripe-domains/ensure" && request.method === "POST") {
+        return await handleEnsureStripePaymentMethodDomains(env);
       }
     } catch (err) {
       console.error("checkout worker error:", err);
@@ -168,6 +199,32 @@ async function handleStripeWebhook(request, env) {
       return ok ? json({ received: true }) : json({ error: "balance-paid failed" }, 500);
     }
 
+    // Market Day POS card-present sales (WisePOS E & PocketVendor Tap to Pay)
+    if (
+      (event.type === "payment_intent.succeeded" || event.type === "charge.succeeded") &&
+      meta.kind === "market_sale" &&
+      meta.sale_id
+    ) {
+      const isCharge = event.type === "charge.succeeded";
+      const subMethod = isCharge
+        ? formatCardSubMethodFromCharge(obj)
+        : await extractStripeSubMethod(event, obj, env);
+      const settledCents = isCharge
+        ? (obj.amount_captured != null && obj.amount_captured > 0 ? obj.amount_captured : obj.amount)
+        : (obj.amount_received != null ? obj.amount_received : obj.amount);
+      const tipCents = !isCharge && obj.amount_details?.tip?.amount != null
+        ? Number(obj.amount_details.tip.amount)
+        : Math.max(0, Number(settledCents || 0) - Number(meta.base_amount_cents || obj.amount || 0));
+      const paymentIntentId = isCharge ? (obj.payment_intent || obj.id) : obj.id;
+      const ok = await markMarketSalePaidViaApi(env, meta.sale_id, {
+        paymentIntentId,
+        settledCents,
+        tipCents,
+        subMethod,
+      });
+      return ok ? json({ received: true }) : json({ error: "market stripe-paid failed" }, 500);
+    }
+
     const orderId = event.type === "checkout.session.completed"
       ? (obj.client_reference_id || (obj.metadata && obj.metadata.order_id))
       : (obj.metadata && obj.metadata.order_id);
@@ -260,6 +317,15 @@ async function extractStripeSubMethod(event, obj, env) {
     const charge = await chargeRes.json();
     const pmd = charge.payment_method_details;
     if (!pmd) return null;
+    if (pmd.type === "card_present" && pmd.card_present) {
+      return JSON.stringify({
+        type: "card_present",
+        brand: pmd.card_present.brand || "unknown",
+        funding: pmd.card_present.funding || "unknown",
+        last4: pmd.card_present.last4 || null,
+        read_method: pmd.card_present.read_method || null,
+      });
+    }
     if (pmd.type === "card" && pmd.card) {
       return JSON.stringify({
         type: "card",
@@ -279,6 +345,9 @@ function extractPayPalSubMethod(captureData) {
   try {
     const ps = captureData && captureData.payment_source;
     if (!ps) return null;
+    if (ps.venmo) {
+      return JSON.stringify({ type: "venmo" });
+    }
     if (ps.paypal) {
       return JSON.stringify({ type: "paypal_wallet" });
     }
@@ -961,9 +1030,10 @@ async function handleQuoteDepositCheckout(request, env) {
   const pageUrl = `${base}/pay-quote.html?quote=${id}&t=${encodeURIComponent(token)}`;
   const params = new URLSearchParams();
   params.append("line_items[0][price_data][currency]", "usd");
-  const chargeCents = mode === "full" ? quote.total_cents : quote.deposit_cents;
+  const chargeFull = mode === "full" || quote.full_payment_required === true;
+  const chargeCents = chargeFull ? quote.total_cents : quote.deposit_cents;
   params.append("line_items[0][price_data][product_data][name]",
-    mode === "full" ? `Muy Rico — Quote #${id} Full Payment` : `Muy Rico — Quote #${id} Deposit (50%)`);
+    chargeFull ? `Muy Rico — Quote #${id} Full Payment` : `Muy Rico — Quote #${id} Deposit (${quote.deposit_percent ?? 50}%)`);
   params.append("line_items[0][price_data][unit_amount]", String(chargeCents));
   params.append("line_items[0][quantity]", "1");
   params.append("mode", "payment");
@@ -971,7 +1041,7 @@ async function handleQuoteDepositCheckout(request, env) {
   params.append("metadata[kind]", "quote_deposit");
   params.append("metadata[quote_id]", String(id));
   params.append("metadata[token]", token);
-  params.append("metadata[mode]", mode === "full" ? "full" : "deposit");
+  params.append("metadata[mode]", chargeFull ? "full" : "deposit");
   params.append("success_url", pageUrl + "&paid=stripe");
   params.append("cancel_url", pageUrl);
 
@@ -1016,9 +1086,10 @@ async function handleQuoteDepositPayPalCapture(request, env) {
     console.error(`quote currency mismatch: ${ppCurrency} quote=${id}`);
     return json({ error: "Currency mismatch" }, 400);
   }
-  const expectedCents = mode === "full" ? quote.total_cents : quote.deposit_cents;
+  const chargeFull = mode === "full" || quote.full_payment_required === true;
+  const expectedCents = chargeFull ? quote.total_cents : quote.deposit_cents;
   if (ppCents !== expectedCents) {
-    console.error(`quote deposit amount mismatch: expected=${expectedCents} paypal=${ppCents} quote=${id} mode=${mode === "full" ? "full" : "deposit"}`);
+    console.error(`quote deposit amount mismatch: expected=${expectedCents} paypal=${ppCents} quote=${id} mode=${chargeFull ? "full" : "deposit"}`);
     return json({ error: "Amount mismatch" }, 400);
   }
   const ppCustomId = paypalOrder.purchase_units?.[0]?.custom_id || "";
@@ -1117,6 +1188,678 @@ async function markOrderBalancePaid(env, { id, token, method, subMethod, ref, am
     return true;
   } catch (e) {
     console.error("balance-paid network error", e);
+    return false;
+  }
+}
+
+// ─── Stripe Terminal (WisePOS E Server-Driven POS) ────────────────────────────
+
+function hasValidCheckoutSecret(request, env) {
+  const provided = request.headers.get("X-Webhook-Secret") || "";
+  return Boolean(env.PAYMENT_WEBHOOK_SECRET) && timingSafeEqualStr(provided, env.PAYMENT_WEBHOOK_SECRET);
+}
+
+function stripeTerminalKey(env, mode) {
+  if (mode === "test") {
+    if (!env.STRIPE_TEST_SECRET_KEY) {
+      return {
+        err: json(
+          { error: "STRIPE_TEST_SECRET_KEY is not configured on muy-rico-checkout", needsTestKey: true },
+          400
+        ),
+      };
+    }
+    return { key: env.STRIPE_TEST_SECRET_KEY };
+  }
+  if (!env.STRIPE_SECRET_KEY) {
+    return { err: json({ error: "STRIPE_SECRET_KEY is not configured on muy-rico-checkout" }, 500) };
+  }
+  return { key: env.STRIPE_SECRET_KEY };
+}
+
+async function stripeFormRequest(key, endpoint, { method = "GET", params = null } = {}) {
+  const init = {
+    method,
+    headers: { Authorization: "Bearer " + key },
+  };
+  if (params && method !== "GET") {
+    init.headers["Content-Type"] = "application/x-www-form-urlencoded";
+    init.body = params;
+  }
+  const res = await fetch("https://api.stripe.com" + endpoint, init);
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+const OWN_STRIPE_DOMAINS = ["muy-rico.com", "www.muy-rico.com"];
+let lastStripeDomainEnsure = { at: 0, payload: null };
+
+async function handleEnsureStripePaymentMethodDomains(env) {
+  if (!env.STRIPE_SECRET_KEY) {
+    return json({ error: "STRIPE_SECRET_KEY is not configured" }, 500);
+  }
+  const now = Date.now();
+  if (lastStripeDomainEnsure.payload && now - lastStripeDomainEnsure.at < 60000) {
+    return json(lastStripeDomainEnsure.payload);
+  }
+
+  const listRes = await stripeFormRequest(env.STRIPE_SECRET_KEY, "/v1/payment_method_domains?limit=50");
+  if (!listRes.ok) {
+    return json(
+      { ok: false, error: listRes.data?.error?.message || "Failed to list Stripe payment method domains" },
+      listRes.status || 502
+    );
+  }
+  const existing = Array.isArray(listRes.data?.data) ? listRes.data.data : [];
+  const results = [];
+
+  for (const domainName of OWN_STRIPE_DOMAINS) {
+    let dom = existing.find((d) => String(d.domain_name || "").toLowerCase() === domainName);
+    if (!dom) {
+      const createRes = await stripeFormRequest(env.STRIPE_SECRET_KEY, "/v1/payment_method_domains", {
+        method: "POST",
+        params: new URLSearchParams({ domain_name: domainName, enabled: "true" }).toString(),
+      });
+      if (!createRes.ok) {
+        results.push({
+          domain_name: domainName,
+          enabled: false,
+          apple_pay: null,
+          apple_pay_error: createRes.data?.error?.message || "Failed to create domain in Stripe",
+          google_pay: null,
+          link: null,
+        });
+        continue;
+      }
+      dom = createRes.data;
+    }
+
+    if (!dom.enabled) {
+      const enableRes = await stripeFormRequest(
+        env.STRIPE_SECRET_KEY,
+        "/v1/payment_method_domains/" + encodeURIComponent(dom.id),
+        {
+          method: "POST",
+          params: new URLSearchParams({ enabled: "true" }).toString(),
+        }
+      );
+      if (enableRes.ok) dom = enableRes.data;
+    }
+
+    if (dom.apple_pay?.status !== "active") {
+      const valRes = await stripeFormRequest(
+        env.STRIPE_SECRET_KEY,
+        "/v1/payment_method_domains/" + encodeURIComponent(dom.id) + "/validate",
+        { method: "POST" }
+      );
+      if (valRes.ok) dom = valRes.data;
+    }
+
+    results.push({
+      domain_name: dom.domain_name || domainName,
+      enabled: Boolean(dom.enabled),
+      apple_pay: dom.apple_pay?.status || null,
+      apple_pay_error: dom.apple_pay?.status_details?.error_message || null,
+      google_pay: dom.google_pay?.status || null,
+      link: dom.link?.status || null,
+    });
+  }
+
+  const payload = { ok: true, domains: results };
+  if (results.length > 0 && results.every((r) => r.apple_pay === "active")) {
+    lastStripeDomainEnsure = { at: now, payload };
+  }
+  return json(payload);
+}
+
+function formatCardSubMethodFromCharge(charge) {
+  const pmd = charge && charge.payment_method_details;
+  if (!pmd) return null;
+  if (pmd.type === "card_present" && pmd.card_present) {
+    return JSON.stringify({
+      type: "card_present",
+      brand: pmd.card_present.brand || "unknown",
+      funding: pmd.card_present.funding || "unknown",
+      last4: pmd.card_present.last4 || null,
+      read_method: pmd.card_present.read_method || null,
+    });
+  }
+  if (pmd.type === "card" && pmd.card) {
+    return JSON.stringify({
+      type: "card",
+      brand: pmd.card.brand || "unknown",
+      funding: pmd.card.funding || "unknown",
+      last4: pmd.card.last4 || null,
+    });
+  }
+  return JSON.stringify({ type: pmd.type });
+}
+
+function handleTerminalConfig(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  return json({
+    hasLiveKey: Boolean(env.STRIPE_SECRET_KEY),
+    hasTestKey: Boolean(env.STRIPE_TEST_SECRET_KEY),
+  });
+}
+
+async function handleTerminalListReaders(request, url, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const mode = url.searchParams.get("mode") === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const [readersRes, locRes] = await Promise.all([
+    stripeFormRequest(key, "/v1/terminal/readers?limit=25"),
+    stripeFormRequest(key, "/v1/terminal/locations?limit=20"),
+  ]);
+  if (!readersRes.ok) {
+    return json({ error: readersRes.data?.error?.message || "Failed to list Stripe readers" }, readersRes.status);
+  }
+  return json({
+    readers: readersRes.data.data || [],
+    locations: locRes.ok ? (locRes.data.data || []) : [],
+  });
+}
+
+async function handleTerminalRegisterReader(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const regCode = String(body.registration_code || "").trim();
+  if (!regCode) {
+    return json({ error: "registration_code is required" }, 400);
+  }
+  const label = String(body.label || (mode === "test" ? "Simulated WisePOS E" : "WisePOS E")).trim();
+  let locationId = body.location_id ? String(body.location_id).trim() : "";
+
+  if (!locationId) {
+    const locList = await stripeFormRequest(key, "/v1/terminal/locations?limit=5");
+    if (locList.ok && Array.isArray(locList.data.data) && locList.data.data.length > 0) {
+      locationId = locList.data.data[0].id;
+    } else {
+      const locParams = new URLSearchParams();
+      locParams.append("display_name", "Muy Rico Market Booth");
+      locParams.append("address[line1]", "Holland Market");
+      locParams.append("address[city]", "Holland");
+      locParams.append("address[state]", "MI");
+      locParams.append("address[postal_code]", "49423");
+      locParams.append("address[country]", "US");
+      const createdLoc = await stripeFormRequest(key, "/v1/terminal/locations", {
+        method: "POST",
+        params: locParams,
+      });
+      if (!createdLoc.ok) {
+        return json(
+          { error: createdLoc.data?.error?.message || "Failed to create Stripe Terminal location" },
+          createdLoc.status
+        );
+      }
+      locationId = createdLoc.data.id;
+    }
+  }
+
+  const readerParams = new URLSearchParams();
+  readerParams.append("registration_code", regCode);
+  readerParams.append("label", label);
+  readerParams.append("location", locationId);
+  const createdReader = await stripeFormRequest(key, "/v1/terminal/readers", {
+    method: "POST",
+    params: readerParams,
+  });
+  if (!createdReader.ok) {
+    return json(
+      { error: createdReader.data?.error?.message || "Failed to register WisePOS E reader" },
+      createdReader.status
+    );
+  }
+  return json({ reader: createdReader.data, location_id: locationId });
+}
+
+async function handleTerminalProcessPayment(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const readerId = String(body.reader_id || "").trim();
+  const amountCents = Number(body.amount_cents);
+  const saleId = body.sale_id;
+  const saleNumber = String(body.sale_number || "");
+  const tippingEnabled = Boolean(body.tipping_enabled);
+
+  if (!readerId || !Number.isInteger(amountCents) || amountCents < 50 || !saleId) {
+    return json({ error: "reader_id, sale_id, and amount_cents >= 50 are required" }, 400);
+  }
+
+  const piParams = new URLSearchParams();
+  piParams.append("amount", String(amountCents));
+  piParams.append("currency", "usd");
+  piParams.append("payment_method_types[0]", "card_present");
+  piParams.append("capture_method", "automatic");
+  piParams.append("description", `Muy Rico Market Sale ${saleNumber || "#" + saleId}`);
+  piParams.append("metadata[kind]", "market_sale");
+  piParams.append("metadata[sale_id]", String(saleId));
+  piParams.append("metadata[sale_number]", saleNumber);
+  piParams.append("metadata[terminal_mode]", mode);
+  piParams.append("metadata[base_amount_cents]", String(amountCents));
+
+  const piRes = await stripeFormRequest(key, "/v1/payment_intents", {
+    method: "POST",
+    params: piParams,
+  });
+  if (!piRes.ok) {
+    return json({ error: piRes.data?.error?.message || "Failed to create PaymentIntent" }, piRes.status);
+  }
+  const pi = piRes.data;
+
+  const procParams = new URLSearchParams();
+  procParams.append("payment_intent", pi.id);
+  if (!tippingEnabled) {
+    procParams.append("process_config[skip_tipping]", "true");
+  } else {
+    procParams.append("process_config[tipping][amount_eligible]", String(amountCents));
+  }
+
+  const readerRes = await stripeFormRequest(
+    key,
+    "/v1/terminal/readers/" + encodeURIComponent(readerId) + "/process_payment_intent",
+    { method: "POST", params: procParams }
+  );
+  if (!readerRes.ok) {
+    // Cancel orphaned PaymentIntent so it does not linger in Stripe
+    await stripeFormRequest(key, "/v1/payment_intents/" + encodeURIComponent(pi.id) + "/cancel", {
+      method: "POST",
+    }).catch(() => {});
+    return json(
+      { error: readerRes.data?.error?.message || "Reader could not start payment" },
+      readerRes.status
+    );
+  }
+
+  return json({
+    payment_intent_id: pi.id,
+    reader_status: readerRes.data?.action?.status || "in_progress",
+    reader: readerRes.data,
+  });
+}
+
+async function handleTerminalPaymentStatus(request, url, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const mode = url.searchParams.get("mode") === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  let piId = (url.searchParams.get("payment_intent_id") || "").trim();
+  const chargeId = (url.searchParams.get("charge_id") || "").trim();
+  const readerId = (url.searchParams.get("reader_id") || "").trim();
+  if (!piId && !chargeId) {
+    return json({ error: "payment_intent_id or charge_id is required" }, 400);
+  }
+
+  let preFetchedCharge = null;
+  if (!piId && chargeId) {
+    const chRes = await stripeFormRequest(key, "/v1/charges/" + encodeURIComponent(chargeId));
+    if (!chRes.ok) {
+      return json({ error: chRes.data?.error?.message || "Failed to fetch Charge" }, chRes.status);
+    }
+    preFetchedCharge = chRes.data;
+    if (typeof chRes.data.payment_intent === "string" && chRes.data.payment_intent) {
+      piId = chRes.data.payment_intent;
+    } else {
+      const ch = chRes.data;
+      const settledCents = ch.amount_captured != null && ch.amount_captured > 0
+        ? Number(ch.amount_captured)
+        : Number(ch.amount || 0);
+      const tipCents = Math.max(
+        0,
+        settledCents - Number(ch.metadata?.base_amount_cents || ch.amount || 0)
+      );
+      return json({
+        pi_status: ch.paid && ch.status === "succeeded" ? "succeeded" : (ch.status || "failed"),
+        reader_action_status: null,
+        reader_failure_message: ch.failure_message || null,
+        settled_cents: settledCents,
+        tip_cents: tipCents,
+        sub_method: formatCardSubMethodFromCharge(ch),
+        payment_intent_id: ch.id,
+      });
+    }
+  }
+
+  const [piRes, readerRes] = await Promise.all([
+    stripeFormRequest(key, "/v1/payment_intents/" + encodeURIComponent(piId) + "?expand[]=latest_charge"),
+    readerId
+      ? stripeFormRequest(key, "/v1/terminal/readers/" + encodeURIComponent(readerId))
+      : Promise.resolve(null),
+  ]);
+  if (!piRes.ok) {
+    return json({ error: piRes.data?.error?.message || "Failed to fetch PaymentIntent" }, piRes.status);
+  }
+  const pi = piRes.data;
+  const reader = readerRes && readerRes.ok ? readerRes.data : null;
+
+  const settledCents = pi.amount_received != null && pi.amount_received > 0
+    ? Number(pi.amount_received)
+    : Number(pi.amount || 0);
+  const tipCents = pi.amount_details?.tip?.amount != null
+    ? Number(pi.amount_details.tip.amount)
+    : Math.max(0, settledCents - Number(pi.metadata?.base_amount_cents || pi.amount || 0));
+
+  const charge = typeof pi.latest_charge === "object" && pi.latest_charge
+    ? pi.latest_charge
+    : preFetchedCharge;
+  const subMethod = charge ? formatCardSubMethodFromCharge(charge) : null;
+
+  return json({
+    pi_status: pi.status,
+    reader_action_status: reader?.action?.status || null,
+    reader_failure_message: reader?.action?.failure_message || pi.last_payment_error?.message || null,
+    settled_cents: settledCents,
+    tip_cents: tipCents,
+    sub_method: subMethod,
+    payment_intent_id: pi.id,
+  });
+}
+
+async function handleTerminalCancelAction(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const readerId = String(body.reader_id || "").trim();
+  const piId = String(body.payment_intent_id || "").trim();
+
+  if (readerId) {
+    await stripeFormRequest(key, "/v1/terminal/readers/" + encodeURIComponent(readerId) + "/cancel_action", {
+      method: "POST",
+    }).catch(() => {});
+  }
+  if (piId) {
+    await stripeFormRequest(key, "/v1/payment_intents/" + encodeURIComponent(piId) + "/cancel", {
+      method: "POST",
+    }).catch(() => {});
+  }
+  return json({ ok: true });
+}
+
+async function handleTerminalSimulatePresent(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  if (body.mode !== "test") {
+    return json({ error: "simulate-present is only allowed in test mode" }, 400);
+  }
+  const { key, err } = stripeTerminalKey(env, "test");
+  if (err) return err;
+
+  const readerId = String(body.reader_id || "").trim();
+  if (!readerId) return json({ error: "reader_id is required" }, 400);
+
+  const simParams = new URLSearchParams();
+  simParams.append("type", "card_present");
+  simParams.append("card_present[number]", body.decline ? "4000000000000002" : "4242424242424242");
+  if (body.amount_tip != null && Number(body.amount_tip) > 0) {
+    simParams.append("amount_tip", String(Math.round(Number(body.amount_tip))));
+  }
+
+  const res = await stripeFormRequest(
+    key,
+    "/v1/test_helpers/terminal/readers/" + encodeURIComponent(readerId) + "/present_payment_method",
+    { method: "POST", params: simParams }
+  );
+  if (!res.ok) {
+    return json({ error: res.data?.error?.message || "Failed to simulate card tap" }, res.status);
+  }
+  return json({ ok: true, reader: res.data });
+}
+
+function buildStripeTippingFormParams({
+  tippingEnabled = true,
+  percentages = [10, 15, 20],
+  fixedAmounts = [100, 200, 300],
+  smartTipThresholdCents = 1000,
+} = {}) {
+  const params = new URLSearchParams();
+  if (!tippingEnabled) {
+    params.append("tipping", "");
+    return params;
+  }
+
+  const cleanPct = (Array.isArray(percentages) ? percentages : [10, 15, 20])
+    .map((n) => Math.max(1, Math.min(100, Math.round(Number(n) || 0))))
+    .filter((n, idx, arr) => n > 0 && arr.indexOf(n) === idx)
+    .slice(0, 3);
+  const finalPct = cleanPct.length > 0 ? cleanPct : [10, 15, 20];
+
+  const cleanFixed = (Array.isArray(fixedAmounts) ? fixedAmounts : [100, 200, 300])
+    .map((n) => Math.max(50, Math.min(50000, Math.round(Number(n) || 0))))
+    .filter((n, idx, arr) => n >= 50 && arr.indexOf(n) === idx)
+    .slice(0, 3);
+  const finalFixed = cleanFixed.length > 0 ? cleanFixed : [100, 200, 300];
+
+  const threshold = Math.max(100, Math.min(500000, Math.round(Number(smartTipThresholdCents) || 1000)));
+
+  finalPct.forEach((pct, idx) => {
+    params.append(`tipping[usd][percentages][${idx}]`, String(pct));
+  });
+  finalFixed.forEach((amt, idx) => {
+    params.append(`tipping[usd][fixed_amounts][${idx}]`, String(amt));
+  });
+  params.append("tipping[usd][smart_tip_threshold]", String(threshold));
+  return params;
+}
+
+function summarizeStripeTippingConfig(cfg) {
+  const usd = cfg?.tipping?.usd || null;
+  const configured = Boolean(
+    usd &&
+      ((Array.isArray(usd.percentages) && usd.percentages.length > 0) ||
+        (Array.isArray(usd.fixed_amounts) && usd.fixed_amounts.length > 0))
+  );
+  return {
+    configured,
+    tipping_usd: usd
+      ? {
+          percentages: Array.isArray(usd.percentages) ? usd.percentages : [],
+          fixed_amounts: Array.isArray(usd.fixed_amounts) ? usd.fixed_amounts : [],
+          smart_tip_threshold: usd.smart_tip_threshold ?? null,
+        }
+      : null,
+    has_splashscreen: Boolean(cfg?.bbpos_wisepos_e?.splashscreen),
+  };
+}
+
+async function resolveTerminalLocation(key, requestedLocationId) {
+  let locationId = String(requestedLocationId || "").trim();
+  if (!locationId) {
+    const locList = await stripeFormRequest(key, "/v1/terminal/locations?limit=5");
+    if (!locList.ok) {
+      return { errStatus: locList.status, errMsg: locList.data?.error?.message || "Failed to list Stripe Terminal locations" };
+    }
+    const first = Array.isArray(locList.data?.data) ? locList.data.data[0] : null;
+    if (!first?.id) {
+      return { errStatus: 404, errMsg: "No Stripe Terminal location found. Register a WisePOS E reader first." };
+    }
+    return { location: first, locationId: first.id };
+  }
+  const locRes = await stripeFormRequest(key, "/v1/terminal/locations/" + encodeURIComponent(locationId));
+  if (!locRes.ok) {
+    return { errStatus: locRes.status, errMsg: locRes.data?.error?.message || "Failed to load Stripe Terminal location" };
+  }
+  return { location: locRes.data, locationId: locRes.data.id };
+}
+
+async function handleTerminalGetTippingConfig(request, url, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const mode = url.searchParams.get("mode") === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const loc = await resolveTerminalLocation(key, url.searchParams.get("location_id"));
+  if (loc.errMsg) return json({ error: loc.errMsg }, loc.errStatus || 400);
+
+  const overrideCfgId = loc.location?.configuration_overrides || null;
+  let cfg = null;
+  if (overrideCfgId) {
+    const cfgRes = await stripeFormRequest(
+      key,
+      "/v1/terminal/configurations/" + encodeURIComponent(overrideCfgId)
+    );
+    if (cfgRes.ok) cfg = cfgRes.data;
+  } else {
+    const defRes = await stripeFormRequest(key, "/v1/terminal/configurations?is_account_default=true&limit=1");
+    if (defRes.ok && Array.isArray(defRes.data?.data) && defRes.data.data[0]) {
+      cfg = defRes.data.data[0];
+    }
+  }
+
+  const summary = summarizeStripeTippingConfig(cfg);
+  return json({
+    ok: true,
+    mode,
+    location_id: loc.locationId,
+    configuration_id: cfg?.id || overrideCfgId || null,
+    is_location_override: Boolean(overrideCfgId),
+    ...summary,
+  });
+}
+
+async function handleTerminalSyncTippingConfig(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const mode = body.mode === "test" ? "test" : "live";
+  const { key, err } = stripeTerminalKey(env, mode);
+  if (err) return err;
+
+  const loc = await resolveTerminalLocation(key, body.location_id);
+  if (loc.errMsg) return json({ error: loc.errMsg }, loc.errStatus || 400);
+
+  const tippingEnabled = body.tipping_enabled !== false;
+  const existingCfgId = loc.location?.configuration_overrides || null;
+
+  if (!tippingEnabled && !existingCfgId) {
+    return json({
+      ok: true,
+      mode,
+      location_id: loc.locationId,
+      configuration_id: null,
+      updated_in_place: false,
+      configured: false,
+      tipping_usd: null,
+      has_splashscreen: false,
+    });
+  }
+
+  const params = buildStripeTippingFormParams({
+    tippingEnabled,
+    percentages: body.tip_percentages,
+    fixedAmounts: body.tip_fixed_amounts,
+    smartTipThresholdCents: body.smart_tip_threshold_cents,
+  });
+
+  let cfg;
+  let updatedInPlace = false;
+  if (existingCfgId) {
+    // Update the location's existing Terminal Configuration in-place with ONLY tipping
+    // fields so bbpos_wisepos_e[splashscreen] is preserved untouched.
+    const updRes = await stripeFormRequest(
+      key,
+      "/v1/terminal/configurations/" + encodeURIComponent(existingCfgId),
+      { method: "POST", params }
+    );
+    if (!updRes.ok) {
+      return json(
+        { error: updRes.data?.error?.message || "Failed to update Stripe Terminal configuration" },
+        updRes.status
+      );
+    }
+    cfg = updRes.data;
+    updatedInPlace = true;
+  } else {
+    const createRes = await stripeFormRequest(key, "/v1/terminal/configurations", {
+      method: "POST",
+      params,
+    });
+    if (!createRes.ok) {
+      return json(
+        { error: createRes.data?.error?.message || "Failed to create Stripe Terminal configuration" },
+        createRes.status
+      );
+    }
+    cfg = createRes.data;
+    const attachParams = new URLSearchParams();
+    attachParams.append("configuration_overrides", cfg.id);
+    const attachRes = await stripeFormRequest(
+      key,
+      "/v1/terminal/locations/" + encodeURIComponent(loc.locationId),
+      { method: "POST", params: attachParams }
+    );
+    if (!attachRes.ok) {
+      return json(
+        { error: attachRes.data?.error?.message || "Created configuration, but failed to attach to Terminal location" },
+        attachRes.status
+      );
+    }
+  }
+
+  const summary = summarizeStripeTippingConfig(cfg);
+  return json({
+    ok: true,
+    mode,
+    location_id: loc.locationId,
+    configuration_id: cfg.id,
+    updated_in_place: updatedInPlace,
+    ...summary,
+  });
+}
+
+async function markMarketSalePaidViaApi(env, saleId, { paymentIntentId, settledCents, tipCents, subMethod }) {
+  try {
+    const res = await ordersApiFetch(env, "/api/market/sales/" + encodeURIComponent(saleId) + "/stripe-paid", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        payment_intent_id: paymentIntentId,
+        settled_cents: settledCents,
+        tip_cents: tipCents,
+        sub_method: subMethod,
+      }),
+    });
+    if (res.status === 404 || res.status === 409) {
+      console.error("market stripe-paid final status", res.status, "for sale", saleId);
+      return true;
+    }
+    if (!res.ok) {
+      console.error("market stripe-paid failed", res.status, await res.text());
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error("market stripe-paid network error", e);
     return false;
   }
 }

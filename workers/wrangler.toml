@@ -9,6 +9,8 @@ binding = "ORDERS_API"
 service = "muy-rico-orders-api"
 
 [vars]
+# Toggle public PayPal/Venmo buttons ("1" = enabled, "0" = hidden while merchant limitation is resolved)
+PAYPAL_ENABLED = "0"
 # Public PayPal client id (safe to expose in the browser). Set via `wrangler secret put` for secrets.
 PAYPAL_CLIENT_ID = "BAAksZjUQv405OGh130edPt8VARpnP-9wmc4lJFm1w572Mvx5pm2pCu7Nsjy3HC2948Fny-rFBIfnAr4qI"
 # Where the orders API Worker lives (checkout Worker calls it to mark orders paid)
