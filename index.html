@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <script>if(location.protocol==='http:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1')location.replace('https://'+location.host+location.pathname+location.search+location.hash);</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muy Rico — Authentic Mexican Bakery | Holland, MI</title>
   <meta name="description" content="Muy Rico is a family-run Mexican home bakery in Holland, Michigan — conchas, flour tortillas, cookies, and custom cakes baked to order with family love." />
@@ -22,7 +23,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%231E4636%22/><text x=%2232%22 y=%2242%22 text-anchor=%22middle%22 font-family=%22Georgia,serif%22 font-style=%22italic%22 font-size=%2226%22 fill=%22%23FAF6EC%22>MR</text></svg>" />
 
   <!-- Preload LCP hero image (must match the baked default in #hero-img) -->
-  <link rel="preload" href="hero-bolillos.webp" as="image" fetchpriority="high" />
+  <link rel="preload" href="hero-bolillos.webp?v=2" as="image" fetchpriority="high" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,6 +33,17 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
   <script src="motion.js"></script>
+  <style>
+    .cp-spotlight-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+      gap: clamp(1.5rem, 4vw, 3.5rem);
+      align-items: center;
+    }
+    @media (max-width: 820px) {
+      .cp-spotlight-grid { grid-template-columns: 1fr; }
+    }
+  </style>
 
   <!-- Structured data: local bakery -->
   <script type="application/ld+json">
@@ -77,7 +89,8 @@
       <a href="index.html" class="active" data-es="Nuestra Casa" data-en="Our Home">Our Home</a>
       <a href="order.html" data-es="Ordenar" data-en="Order">Order</a>
       <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
-        <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
       <a href="#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
     </div>
     <div class="mobile-nav-bottom">
@@ -102,7 +115,8 @@
       <a href="index.html" class="active" data-es="Nuestra Casa" data-en="Our Home">Our Home</a>
       <a href="order.html" data-es="Menú" data-en="Menu">Menu</a>
       <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
-        <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+      <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
       <a href="#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
     </nav>
     <div class="masthead-actions">
@@ -137,7 +151,8 @@
           A little piece of Mexico and the Caribbean, here in Holland, Michigan.
         </p>
         <div class="hero-ctas hero-anim">
-          <a href="order.html" class="btn btn-forest btn-xl" data-magnetic><span class="lang-fade" data-es="Hacer un Pedido" data-en="Place an Order">Place an Order</span></a>
+          <a href="order.html" id="hero-primary-order-cta" class="btn btn-forest btn-xl" data-magnetic><span class="lang-fade" data-es="Hacer un Pedido" data-en="Place an Order">Place an Order</span></a>
+          <a href="quote.html" class="btn btn-ghost btn-xl"><span class="lang-fade" data-es="Cotizar Pastel / Evento" data-en="Custom Cake Quote">Custom Cake Quote</span></a>
           <a href="#story" class="link-arrow"><span class="lang-fade" data-es="Nuestra Historia" data-en="Our Story">Our Story</span> ↓</a>
         </div>
         <div class="hero-proof hero-anim">
@@ -147,11 +162,29 @@
         </div>
       </div>
       <figure class="hero-photo hero-anim">
-        <img class="hero-photo-img" id="hero-img" src="hero-bolillos.webp" alt="Bolillos recién horneados sobre una rejilla" width="900" height="675" fetchpriority="high"/>
+        <img class="hero-photo-img" id="hero-img" src="hero-bolillos.webp?v=2" alt="Bolillos recién horneados sobre una rejilla" width="1200" height="1600" fetchpriority="high"/>
         <figcaption class="hero-photo-caption lang-fade" data-site-key="hero_image_caption"
                     data-es="Bolillos — crujientes por fuera, suaves por dentro"
                     data-en="Bolillos — crispy on the outside, soft on the inside">Bolillos — crispy on the outside, soft on the inside</figcaption>
       </figure>
+      <script>
+        // Restore the dashboard hero image synchronously before first paint so reloads
+        // don't flash the baked-in default before /api/site hydration swaps it in.
+        (function () {
+          var savedHero = null;
+          try { savedHero = localStorage.getItem('heroImg'); } catch (e) {}
+          if (!savedHero) return;
+          var heroImg = document.getElementById('hero-img');
+          if (heroImg && heroImg.src !== savedHero) {
+            heroImg.onerror = function () {
+              heroImg.onerror = null;
+              try { localStorage.removeItem('heroImg'); } catch (e) {}
+              heroImg.src = 'hero-bolillos.webp?v=2';
+            };
+            heroImg.src = savedHero;
+          }
+        })();
+      </script>
     </section>
 
     <!-- ============ DEL HORNO / MENU PREVIEW ============ -->
@@ -286,6 +319,39 @@
                  data-en="Your support lets us share our love for Latin flavor with neighbors, friends, and families across Holland — from birthdays and weddings to everyday moments that bring everyone together.">Your support lets us share our love for Latin flavor with neighbors, friends, and families across Holland — from birthdays and weddings to everyday moments that bring everyone together.</p>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ SISTER SHOP: COQUI PRINTS ============ -->
+    <section class="section hairline-top" id="coqui-prints">
+      <div class="section-inner">
+        <div class="reveal cp-spotlight-grid">
+          <div>
+            <p class="eyebrow"><span class="lang-fade" data-es="Tienda Hermana · Sister Shop" data-en="Sister Shop · Tienda Hermana">Sister Shop · Tienda Hermana</span></p>
+            <h2 class="section-title">
+              <span class="es-italic">Coqui Prints</span>
+              <span class="title-sibling lang-fade" data-es="Impresiones 3D de la familia" data-en="3D Prints by our family">3D Prints by our family</span>
+            </h2>
+            <p class="section-intro lang-fade" style="margin-top:0.85rem; max-width:54ch;"
+               data-es="Además de nuestra panadería, nuestra familia crea figuras flexi impresas en 3D, llaveros, regalos y adornos personalizados para pasteles bajo nuestro sello hermano Coqui Prints."
+               data-en="Alongside our bakery, our family creates 3D-printed flexi toys, keychains, seasonal gifts, and custom cake toppers under our sister shop Coqui Prints.">
+              Alongside our bakery, our family creates 3D-printed flexi toys, keychains, seasonal gifts, and custom cake toppers under our sister shop Coqui Prints.
+            </p>
+            <div style="margin-top:1.5rem; display:flex; flex-wrap:wrap; align-items:center; gap:0.85rem 1.25rem;">
+              <a href="coqui-prints.html" class="btn btn-forest" data-magnetic>
+                <span class="lang-fade" data-es="Explorar Coqui Prints" data-en="Explore Coqui Prints">Explore Coqui Prints</span> →
+              </a>
+              <a href="coqui-prints.html#request-form" class="link-arrow">
+                <span class="lang-fade" data-es="Solicitar Impresión Personalizada" data-en="Request a Custom Print">Request a Custom Print</span> →
+              </a>
+            </div>
+          </div>
+          <a href="coqui-prints.html" aria-label="Explore Coqui Prints" style="background:var(--paper); border:1px solid var(--hairline); border-radius:var(--r-widget-lg); padding:clamp(1.25rem, 3vw, 2rem); display:flex; align-items:center; justify-content:center; box-shadow:var(--shadow-card);">
+            <img src="coqui-prints-logo.webp" alt="Coqui Prints — 3D Printing Sister Shop" width="600" height="576" loading="lazy" style="width:min(100%, 240px); height:auto; margin:0 auto;"/>
+          </a>
+        </div>
+
+        <div class="oven-strip" id="coqui-preview-strip" hidden style="margin-top:clamp(1.75rem, 3.5vw, 2.75rem);"></div>
       </div>
     </section>
 
@@ -425,6 +491,7 @@
         <a href="order.html" data-es="Menú" data-en="Menu">Menu</a>
         <a href="gallery.html" data-es="Galería" data-en="Gallery">Gallery</a>
         <a href="quote.html" data-es="Cotizar" data-en="Quote">Quote</a>
+        <a href="coqui-prints.html" data-es="Coqui Prints" data-en="Coqui Prints">Coqui Prints</a>
         <a href="#visit" data-es="Contáctanos" data-en="Contact Us">Contact Us</a>
       </nav>
       <div class="footer-connect">
@@ -788,24 +855,60 @@
     currentLang = (saved === 'es' || saved === 'en') ? saved : 'en';
     applyLangToDOM(currentLang);
 
-    // Restore the dashboard hero image synchronously so reloads don't flash
-    // the baked-in default before /api/site hydration swaps it in.
-    const savedHero = (() => { try { return localStorage.getItem('heroImg'); } catch (e) { return null; } })();
-    if (savedHero) {
-      const heroImg = document.getElementById('hero-img');
-      if (heroImg && heroImg.src !== savedHero) {
-        heroImg.onerror = () => {
-          heroImg.onerror = null;
-          try { localStorage.removeItem('heroImg'); } catch (e) {}
-          heroImg.src = 'hero-bolillos.webp';
-        };
-        heroImg.src = savedHero;
-      }
+    async function loadSisterPrints() {
+      try {
+        const res = await fetch((ORDER_API || '') + '/api/prints');
+        if (!res.ok) return;
+        const data = await res.json();
+        const picks = (data.items || []).filter(p => p.image_url).slice(0, 4);
+        const strip = document.getElementById('coqui-preview-strip');
+        if (!strip || !picks.length) return;
+        strip.innerHTML = picks.map(p => {
+          const name = escapeHtml(p.name);
+          const price = '$' + ((Number(p.price_cents) || 0) / 100).toFixed(2);
+          const desc = escapeHtml((currentLang === 'es' ? (p.description_es || p.description) : p.description) || (p.category || '3D Print'));
+          return `
+            <a class="oven-card" data-motion="rise" href="coqui-prints.html#catalog">
+              <div class="frame"><img class="frame-img" src="${escapeHtml(p.image_url)}" alt="${name}" loading="lazy"/></div>
+              <div class="oven-card-meta">
+                <h3 class="oven-card-name">${name}</h3>
+                <span class="oven-card-price">${price}</span>
+              </div>
+              <p class="oven-card-desc">${desc}</p>
+            </a>`;
+        }).join('');
+        strip.hidden = false;
+        strip.removeAttribute('data-group-bound');
+        if (window.MuyRicoMotion) MuyRicoMotion.bindReveals(strip);
+      } catch (e) { /* keep spotlight clean if offline */ }
+    }
+
+    async function loadWeeklyBanner() {
+      try {
+        const res = await fetch((ORDER_API || '') + '/api/weekly-drops/current');
+        if (!res.ok) return;
+        const data = await res.json();
+        const mode = data.storefront_mode || 'weekly_only';
+        const drop = data.drop;
+        if (mode === 'weekly_only' || (drop && drop.state === 'live')) {
+          document.querySelectorAll('a[href="order.html"]').forEach(a => {
+            a.setAttribute('href', 'weekly.html');
+          });
+          document.querySelectorAll('#hero-primary-order-cta span, .masthead-order span, .mobile-order-btn span, .oven-cta a span').forEach(span => {
+            span.setAttribute('data-en', "This Week's Menu");
+            span.setAttribute('data-es', 'Menú de la Semana');
+            span.textContent = currentLang === 'es' ? 'Menú de la Semana' : "This Week's Menu";
+          });
+        }
+      } catch (e) { /* keep static fallback */ }
     }
 
     loadSite();
     loadFeatured();
     loadSlideshow();
+    loadSisterPrints();
+    loadWeeklyBanner();
   </script>
+  <script src="/chat-widget.js" defer></script>
 </body>
 </html>
