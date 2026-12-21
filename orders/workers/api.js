@@ -184,6 +184,11 @@ import {
   BAKERY_PHONE_DISPLAY,
   BAKERY_PHONE_E164,
 } from './quote-messaging-lib.js';
+import {
+  normalizeAlertCode,
+  wasRecentlyAlerted,
+  recordAndDispatchPaymentAlert,
+} from './payment-alerts-lib.js';
 
 export default {
   async fetch(request, env, ctx) {
@@ -292,8 +297,11 @@ export default {
     // Public tokenized quote messaging & inspo-photo upload thread
     const isPublicQuoteThreadGet = path.match(/^\/api\/quotes\/\d+\/public-thread$/) && method === 'GET';
     const isPublicQuoteReplyPost = path.match(/^\/api\/quotes\/\d+\/public-reply$/) && method === 'POST';
+    // Payment failure beacons (public client + authenticated checkout-worker internal)
+    const isPublicPaymentFailedPost = path === '/api/public/payment-failed' && method === 'POST';
+    const isInternalPaymentFailedPost = path === '/api/internal/payment-failed' && method === 'POST';
 
-    if (!actorEmail && !isLocal && !isPublicPost && !isPublicProductGet && !isPublicGalleryGet && !isPublicSlideshowGet && !isPublicSiteGet && !isPublicMarkPaid && !isPublicPayable && !isPublicPaymentStatus && !isPublicQuotePost && !isPublicQuoteUpload && !isPublicPaymentOptions && !isPublicQuoteDepositGet && !isPublicQuoteDepositPaid && !isPublicInvoicePayable && !isPublicInvoicePaid && !isPublicOrderBalance && !isPublicBalancePaid && !isPublicMarketStripePaid && !isPublicUploadsGet && !isPublicPrintsGet && !isPublicPrintRequestPost && !isPublicPrintUpload && !isPublicWeeklyDropGet && !isPublicWeeklyDropOrderPost && !isPublicWeeklyNotifyPost && !isPublicWeeklyTrackPost && !isPublicChatPost && !isPublicSupportPost && !isPublicQuoteThreadGet && !isPublicQuoteReplyPost) {
+    if (!actorEmail && !isLocal && !isPublicPost && !isPublicProductGet && !isPublicGalleryGet && !isPublicSlideshowGet && !isPublicSiteGet && !isPublicMarkPaid && !isPublicPayable && !isPublicPaymentStatus && !isPublicQuotePost && !isPublicQuoteUpload && !isPublicPaymentOptions && !isPublicQuoteDepositGet && !isPublicQuoteDepositPaid && !isPublicInvoicePayable && !isPublicInvoicePaid && !isPublicOrderBalance && !isPublicBalancePaid && !isPublicMarketStripePaid && !isPublicUploadsGet && !isPublicPrintsGet && !isPublicPrintRequestPost && !isPublicPrintUpload && !isPublicWeeklyDropGet && !isPublicWeeklyDropOrderPost && !isPublicWeeklyNotifyPost && !isPublicWeeklyTrackPost && !isPublicChatPost && !isPublicSupportPost && !isPublicQuoteThreadGet && !isPublicQuoteReplyPost && !isPublicPaymentFailedPost && !isInternalPaymentFailedPost) {
       return json({ error: 'Unauthorized — Cloudflare Access required' }, 401);
     }
 
@@ -633,6 +641,11 @@ export default {
 
       // ─── Weekly Sale & Rotating Drop ─────────────────────────────────────────
       if (path === '/api/weekly-drops/current' && method === 'GET') return await getCurrentWeeklyDrop(env, url);
+      if (isPublicPaymentFailedPost) return await handlePublicPaymentFailed(request, env, ctx);
+      if (isInternalPaymentFailedPost) return await handleInternalPaymentFailed(request, env, ctx);
+      if (path === '/api/payments/health' && method === 'GET') return await handleAdminPaymentHealth(env);
+      const payLinkMatch = path.match(/^\/api\/orders\/(\d+)\/pay-link$/);
+      if (payLinkMatch && method === 'POST') return await handleAdminCreateOrderPayLink(Number(payLinkMatch[1]), env);
       if (path === '/api/weekly-drops/current/order' && method === 'POST') return await createWeeklyDropOrder(request, env, actorName);
       if (path === '/api/weekly-drops/notify' && method === 'POST') return await subscribeWeeklyDrop(request, env);
       if (path === '/api/weekly-drops/track' && method === 'POST') return await trackWeeklyDropEvent(request, env);
@@ -716,24 +729,101 @@ export default {
 
   async scheduled(event, env, ctx) {
     const nowIso = new Date().toISOString();
-    // Expire stale 15-minute weekly drop holds so stock & waves open back up
+    // 1. Expire stale 15-minute weekly drop holds so stock & waves open back up
     await env.DB.prepare(
       "UPDATE weekly_drop_reservations SET status = 'expired' WHERE status = 'held' AND expires_at <= ?"
     ).bind(nowIso).run();
-    // Clean up abandoned awaiting_payment weekly drop orders older than 2 hours
-    await env.DB.prepare(
-      "DELETE FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE weekly_drop_id IS NOT NULL AND status = 'awaiting_payment' AND created_at < datetime('now', '-2 hours'))"
-    ).run();
-    await env.DB.prepare(
-      "DELETE FROM orders WHERE weekly_drop_id IS NOT NULL AND status = 'awaiting_payment' AND created_at < datetime('now', '-2 hours')"
-    ).run();
-    // Delete expired awaiting_payment orders older than 24 hours + their events
+
+    // 2. One-time stuck-in-checkout alert for orders awaiting payment >= 15 minutes
+    try {
+      const { results: stuckOrders } = await env.DB.prepare(`
+        SELECT o.*, COALESCE(NULLIF(TRIM(o.email), ''), NULLIF(TRIM(c.email), '')) AS email
+        FROM orders o
+        LEFT JOIN customers c ON c.id = o.customer_id
+        WHERE o.status = 'awaiting_payment'
+          AND o.payment_status != 'paid'
+          AND o.created_at <= datetime('now', '-15 minutes')
+          AND o.created_at >= datetime('now', '-24 hours')
+        ORDER BY o.created_at ASC
+        LIMIT 20
+      `).all();
+
+      for (const ord of (stuckOrders || [])) {
+        const dedupeKey = `abandoned:order:${ord.id}`;
+        const seen = await wasRecentlyAlerted(env, dedupeKey, null);
+        if (seen) continue;
+        const token = await ensurePayToken(env, ord);
+        const payUrl = statementPayUrl(ord, token);
+        await recordAndDispatchPaymentAlert(
+          env,
+          {
+            kind: 'abandoned_checkout',
+            dedupeKey,
+            entityType: 'order',
+            entityId: ord.id,
+            provider: ord.payment_method || 'checkout',
+            stage: 'abandoned_15m',
+            customerName: ord.customer_name || '',
+            customerEmail: ord.email || '',
+            customerPhone: ord.phone || '',
+            amountCents: ord.total_cents,
+            itemsSummary: summarizeOrderItems(ord.items_json),
+            pickupLabel: [ord.pickup_date, ord.pickup_time].filter(Boolean).join(' '),
+            payUrl,
+          },
+          { dedupeWindowMinutes: null }
+        );
+      }
+    } catch (err) {
+      console.error('Stuck-in-checkout alert check failed:', err);
+    }
+
+    // 3. Keep awaiting_payment orders (including weekly drops) for 24h so owners can recover them
+    //    Inventory holds already expired at 15 min above.
     await env.DB.prepare(
       "DELETE FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE status = 'awaiting_payment' AND created_at < datetime('now', '-24 hours'))"
     ).run();
     await env.DB.prepare(
       "DELETE FROM orders WHERE status = 'awaiting_payment' AND created_at < datetime('now', '-24 hours')"
     ).run();
+    await env.DB.prepare(
+      "DELETE FROM payment_alert_log WHERE created_at < datetime('now', '-90 days')"
+    ).run();
+
+    // 4. Automated payment health check every 6 hours (on the hour)
+    const schedDate = new Date(event?.scheduledTime || Date.now());
+    if (schedDate.getUTCMinutes() === 0 && schedDate.getUTCHours() % 6 === 0) {
+      try {
+        const healthRes = await checkoutApiFetch(env, '/health/payments');
+        let health = null;
+        if (healthRes) {
+          health = await healthRes.json().catch(() => null);
+        }
+        if (!healthRes || !healthRes.ok || !health || !health.ok) {
+          const issues = Array.isArray(health?.issues) && health.issues.length
+            ? health.issues
+            : [`Checkout health check unreachable (HTTP ${healthRes ? healthRes.status : 'no_binding'})`];
+          await recordAndDispatchPaymentAlert(
+            env,
+            {
+              kind: 'health_check',
+              dedupeKey: `health:${normalizeAlertCode(issues.join('|'))}`,
+              entityType: 'system',
+              entityId: null,
+              provider: 'system',
+              stage: 'health_check',
+              errorCode: 'health_check_failed',
+              errorMessage: issues.join('; ').slice(0, 300),
+              issues,
+              checkedAt: health?.checked_at || new Date().toISOString(),
+            },
+            { dedupeWindowMinutes: 360 }
+          );
+        }
+      } catch (err) {
+        console.error('Scheduled payment health check failed:', err);
+      }
+    }
   },
 };
 
@@ -1651,6 +1741,21 @@ async function markOrderBalancePaid(id, request, env, ctx) {
     `INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, ?)`
   ).bind(id, 'system', 'payment:balance_online').run();
 
+  // Recovery path: if a customer pays a stuck awaiting_payment order via its Direct Pay Link,
+  // activate the order, confirm any weekly drop reservation, and generate deferred labels.
+  const wasAwaiting = order.status === 'awaiting_payment';
+  if (wasAwaiting && derived && derived.paymentStatus === 'paid') {
+    await env.DB.prepare(`UPDATE orders SET status = 'pending' WHERE id = ?`).bind(id).run();
+    await env.DB.prepare(
+      `INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, 'order:status_changed')`
+    ).bind(id, 'system').run();
+    if (order.weekly_drop_id) {
+      await env.DB.prepare(
+        "UPDATE weekly_drop_reservations SET status = 'paid' WHERE order_id = ?"
+      ).bind(id).run();
+    }
+  }
+
   if (ctx) {
     ctx.waitUntil((async () => {
       const updatedOrder = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first();
@@ -1663,6 +1768,9 @@ async function markOrderBalancePaid(id, request, env, ctx) {
       });
       await logReceipt(env, updatedOrder, result, id);
     })());
+    if (wasAwaiting && derived && derived.paymentStatus === 'paid') {
+      ctx.waitUntil(generateLabelsForOrder(env, id, order));
+    }
   }
 
   return json({
@@ -6703,6 +6811,200 @@ async function getPublicPaymentOptions(env) {
   } catch (err) {
     return json({ error: String(err) }, 500);
   }
+}
+
+// ─── Payment Failure Alerts, Recovery Links & Health Check ──────────────────
+
+function summarizeOrderItems(itemsJson) {
+  try {
+    const arr = typeof itemsJson === 'string' ? JSON.parse(itemsJson) : itemsJson;
+    if (!Array.isArray(arr)) return '';
+    return arr.map((i) => `${i.qty || 1}× ${i.name || i.name_en || i.name_es || 'Item'}`).join(', ');
+  } catch {
+    return '';
+  }
+}
+
+async function dispatchEntityPaymentFailure(env, body, { source, userAgent = '' }) {
+  const rawType = String(body.entity_type || 'order').toLowerCase();
+  const entityType = rawType === 'quote' || rawType === 'invoice' ? rawType : 'order';
+  const entityId = Number(body.entity_id);
+  if (!Number.isInteger(entityId) || entityId <= 0) {
+    return json({ ok: true, ignored: 'invalid_entity_id' }, 200);
+  }
+  const provider = String(body.provider || 'stripe').toLowerCase() === 'paypal' ? 'paypal' : 'stripe';
+  const stage = String(body.stage || 'checkout').trim().slice(0, 40);
+  const errorCode = String(body.error_code || '').trim().slice(0, 80);
+  const errorMessage = String(body.error_message || 'Payment failed').trim().slice(0, 300);
+  const page = String(body.page || '').trim().slice(0, 80);
+  const token = String(body.token || '').trim();
+  const device = describeUserAgent(userAgent);
+
+  let alertFields = null;
+
+  if (entityType === 'order') {
+    const order = await env.DB.prepare(
+      "SELECT o.*, COALESCE(NULLIF(TRIM(o.email), ''), NULLIF(TRIM(c.email), '')) AS email " +
+      "FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?"
+    ).bind(entityId).first();
+    if (!order) return json({ ok: true, ignored: 'not_found' }, 200);
+    if (order.payment_status === 'paid') return json({ ok: true, ignored: 'already_paid' }, 200);
+    if (order.status === 'cancelled') return json({ ok: true, ignored: 'cancelled' }, 200);
+    if (source === 'public' && order.created_at) {
+      const createdMs = new Date(String(order.created_at).replace(' ', 'T') + (String(order.created_at).includes('Z') ? '' : 'Z')).getTime();
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > 48 * 3600 * 1000) {
+        return json({ ok: true, ignored: 'expired' }, 200);
+      }
+    }
+    const payToken = await ensurePayToken(env, order);
+    const payUrl = statementPayUrl(order, payToken);
+    const evTag = `payment:failed:${provider}:${normalizeAlertCode(errorCode || stage || 'error')}`.slice(0, 100);
+    await env.DB.prepare(
+      `INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, ?)`
+    ).bind(order.id, source === 'internal' ? 'system' : 'website', evTag).run();
+
+    alertFields = {
+      customerName: order.customer_name || '',
+      customerEmail: order.email || '',
+      customerPhone: order.phone || '',
+      amountCents: order.total_cents,
+      itemsSummary: summarizeOrderItems(order.items_json),
+      pickupLabel: [order.pickup_date, order.pickup_time].filter(Boolean).join(' '),
+      payUrl,
+    };
+  } else if (entityType === 'quote') {
+    const quote = await env.DB.prepare('SELECT * FROM quotes WHERE id = ?').bind(entityId).first();
+    if (!quote) return json({ ok: true, ignored: 'not_found' }, 200);
+    if (source === 'public' && (!quote.deposit_token || !token || !timingSafeEqualStr(token, quote.deposit_token))) {
+      return json({ ok: true, ignored: 'invalid_token' }, 200);
+    }
+    if (quote.deposit_paid || quote.status === 'converted' || quote.status === 'archived') {
+      return json({ ok: true, ignored: 'already_settled' }, 200);
+    }
+    const qtToken = quote.deposit_token || '';
+    alertFields = {
+      customerName: quote.customer_name || '',
+      customerEmail: quote.email || '',
+      customerPhone: quote.phone || '',
+      amountCents: quote.deposit_cents || quote.total_cents,
+      payUrl: qtToken ? `https://muy-rico.com/pay-quote.html?q=${quote.id}&t=${qtToken}` : '',
+    };
+  } else {
+    const invoice = await env.DB.prepare('SELECT * FROM invoices WHERE id = ?').bind(entityId).first();
+    if (!invoice) return json({ ok: true, ignored: 'not_found' }, 200);
+    if (source === 'public' && (!invoice.pay_token || !token || !timingSafeEqualStr(token, invoice.pay_token))) {
+      return json({ ok: true, ignored: 'invalid_token' }, 200);
+    }
+    if (invoice.status === 'paid' || invoice.status === 'void' || invoice.status === 'converted') {
+      return json({ ok: true, ignored: 'already_settled' }, 200);
+    }
+    const invToken = invoice.pay_token || '';
+    alertFields = {
+      customerName: invoice.customer_name || '',
+      customerEmail: invoice.email || '',
+      customerPhone: invoice.phone || '',
+      amountCents: invoice.deposit_cents || invoice.total_cents,
+      payUrl: invToken ? `https://muy-rico.com/pay-invoice.html?inv=${invoice.id}&t=${invToken}` : '',
+    };
+  }
+
+  const dedupeKey = `fail:${entityType}:${entityId}:${provider}:${normalizeAlertCode(errorCode || stage || 'unknown')}`;
+  try {
+    const result = await recordAndDispatchPaymentAlert(
+      env,
+      {
+        kind: 'payment_failed',
+        dedupeKey,
+        entityType,
+        entityId,
+        provider,
+        stage,
+        errorCode,
+        errorMessage,
+        page,
+        device,
+        ...alertFields,
+      },
+      { dedupeWindowMinutes: 10 }
+    );
+    return json(result, 200);
+  } catch (err) {
+    console.error('dispatchEntityPaymentFailure failed:', err);
+    return json({ ok: true, alerted: false, error: 'alert_error' }, 200);
+  }
+}
+
+async function handlePublicPaymentFailed(request, env, ctx) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  return dispatchEntityPaymentFailure(env, body || {}, {
+    source: 'public',
+    userAgent: request.headers.get('User-Agent') || '',
+  });
+}
+
+async function handleInternalPaymentFailed(request, env, ctx) {
+  if (!hasValidWebhookSecret(request, env)) {
+    return json({ error: 'Forbidden' }, 401);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
+  return dispatchEntityPaymentFailure(env, body || {}, {
+    source: 'internal',
+    userAgent: 'Stripe/PayPal server event',
+  });
+}
+
+async function handleAdminCreateOrderPayLink(id, env) {
+  const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first();
+  if (!order) return json({ error: 'Order not found' }, 404);
+  if (order.status === 'cancelled') return json({ error: 'Order is cancelled' }, 409);
+  if (order.payment_status === 'paid') return json({ error: 'Order is already paid' }, 409);
+  const token = await ensurePayToken(env, order);
+  return json({ ok: true, url: statementPayUrl(order, token) }, 200);
+}
+
+async function handleAdminPaymentHealth(env) {
+  const checkedAt = new Date().toISOString();
+  let checkoutHealth = null;
+  try {
+    const res = await checkoutApiFetch(env, '/health/payments');
+    if (res) {
+      checkoutHealth = await res.json().catch(() => ({ ok: false, issues: [`Invalid JSON from checkout worker (HTTP ${res.status})`] }));
+    } else {
+      checkoutHealth = { ok: false, issues: ['CHECKOUT_API service binding is unavailable'] };
+    }
+  } catch (err) {
+    checkoutHealth = { ok: false, issues: [`Checkout health check failed: ${err?.message || err}`] };
+  }
+
+  let stuckCount = 0;
+  let recentAlerts = [];
+  try {
+    const stuckRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM orders WHERE status = 'awaiting_payment' AND payment_status != 'paid' AND created_at <= datetime('now', '-15 minutes')"
+    ).first();
+    stuckCount = Number(stuckRow?.count || 0);
+  } catch (err) {
+    console.error('stuckCount query failed:', err);
+  }
+
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT id, kind, entity_type, entity_id, provider, stage, error_code, error_message, customer_name, amount_cents, page, alerted, created_at FROM payment_alert_log WHERE created_at >= datetime('now', '-7 days') ORDER BY id DESC LIMIT 15"
+    ).all();
+    recentAlerts = results || [];
+  } catch (err) {
+    console.error('recentAlerts query failed:', err);
+  }
+
+  return json({
+    ok: Boolean(checkoutHealth?.ok),
+    checked_at: checkedAt,
+    checkout: checkoutHealth,
+    stuck_orders_count: stuckCount,
+    recent_alerts: recentAlerts,
+  }, 200);
 }
 
 // ─── Market Day POS & WisePOS E Terminal ─────────────────────────────────────

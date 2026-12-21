@@ -2309,3 +2309,63 @@ export async function sendQuoteMessageApi(
     body: JSON.stringify(payload),
   });
 }
+
+// ─── Payment Health & Direct Pay Links ───────────────────────────────────────
+
+export interface PaymentHealthDomain {
+  domain_name: string;
+  enabled: boolean;
+  apple_pay: string;
+  google_pay: string;
+  link: string;
+}
+
+export interface PaymentAlertLogRow {
+  id: number;
+  kind: string;
+  entity_type: string;
+  entity_id: number | null;
+  provider: string | null;
+  stage: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  customer_name: string | null;
+  amount_cents: number | null;
+  page: string | null;
+  alerted: number;
+  created_at: string;
+}
+
+export interface PaymentHealthResponse {
+  ok: boolean;
+  checked_at: string;
+  stuck_orders_count: number;
+  recent_alerts: PaymentAlertLogRow[];
+  checkout: {
+    ok: boolean;
+    checked_at?: string;
+    issues?: string[];
+    stripe?: {
+      configured: boolean;
+      api_ok: boolean;
+      domains: PaymentHealthDomain[];
+    };
+    paypal?: {
+      enabled: boolean;
+      status: string;
+      auth_ok: boolean | null;
+    };
+  };
+}
+
+export async function fetchPaymentHealthApi(): Promise<PaymentHealthResponse> {
+  return apiFetch<PaymentHealthResponse>("/api/payments/health");
+}
+
+export async function createOrderPayLinkApi(
+  orderId: number
+): Promise<{ ok: boolean; url: string }> {
+  return apiFetch<{ ok: boolean; url: string }>(`/api/orders/${orderId}/pay-link`, {
+    method: "POST",
+  });
+}

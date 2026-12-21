@@ -13,12 +13,23 @@ migrations_dir = "migrations"
 binding = "IMAGES_BUCKET"
 bucket_name = "muy-rico-product-images"
 
+# Worker-to-worker binding to Stripe/PayPal checkout worker for WisePOS E Terminal calls
+[[services]]
+binding = "CHECKOUT_API"
+service = "muy-rico-checkout"
+
+# Cloudflare Workers AI binding for site-wide bilingual customer chat concierge ($0 free tier: 10,000 Neurons/day)
+[ai]
+binding = "AI"
+
 [triggers]
-crons = ["0 * * * *"]
+crons = ["*/15 * * * *"]
 
 [vars]
 ALLOWED_ORIGIN = "https://muy-rico.pages.dev"
 R2_PUBLIC_ID = "71c703c51efd43de8dde4439bd02a8af"
+# Payment failure, stuck-checkout, and payment-health alert recipients (always merged/deduped with EMAIL_RECIPIENT)
+PAYMENT_ALERT_EMAILS = "ninjass10101010@gmail.com,Bexgarcia0208@gmail.com"
 # Optional: set to "1" to reject public orders whose line-item prices don't match
 # the product catalog (base price or any pack price). Items with an unknown/inactive
 # product are allowed through, so a stale fallback can't block real orders.

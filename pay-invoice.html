@@ -64,6 +64,7 @@
 'use strict';
 
 const WORKER = 'https://muy-rico-checkout.bexgarcia0208.workers.dev';
+const ORDER_API = 'https://muy-rico-orders-api.bexgarcia0208.workers.dev';
 const params = new URLSearchParams(location.search);
 const INV_ID = params.get('inv') || '';
 const TOKEN = params.get('t') || '';
@@ -139,7 +140,9 @@ function render() {
   } else if (state === 'success') {
     app.innerHTML = `<div class="msg ok"><h1>${esc(s.successT)}</h1><p class="muted">${esc(s.successB)}</p></div>`;
   } else if (state === 'pay-error') {
-    app.innerHTML = `<div class="msg err"><p class="muted">${esc(s.errPay)}</p></div>` + payBody();
+    const textLbl = lang === 'en' ? 'Text (616) 218-3582' : 'Enviar texto (616) 218-3582';
+    const callLbl = lang === 'en' ? 'Call' : 'Llamar';
+    app.innerHTML = `<div class="msg err"><p class="muted" style="margin:0 0 8px;">${esc(s.errPay)}</p><p class="muted" style="margin:0 0 10px;font-weight:600;"><a href="sms:+16162183582" style="color:#1E4636;">${textLbl}</a> · <a href="tel:+16162183582" style="color:#1E4636;">${callLbl}</a></p></div>` + payBody();
     wirePayButtons();
   } else if (state === 'payable') {
     app.innerHTML = payBody();
@@ -223,6 +226,25 @@ function wirePayButtons() {
   renderPayPal();
 }
 
+function reportPaymentFailure(provider, stage, errorCode, errorMessage) {
+  try {
+    fetch(`${ORDER_API}/api/public/payment-failed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entity_type: 'invoice',
+        entity_id: Number(INV_ID),
+        token: TOKEN,
+        provider: provider || 'stripe',
+        stage: stage || 'checkout',
+        error_code: String(errorCode || ''),
+        error_message: String(errorMessage || ''),
+        page: location.pathname || '/pay-invoice.html',
+      }),
+    }).catch(() => {});
+  } catch {}
+}
+
 async function payByCard() {
   if (paying) return;
   const btn = document.getElementById('btnCard');
@@ -240,6 +262,7 @@ async function payByCard() {
     window.location = data.url;
   } catch (e) {
     console.error(e);
+    reportPaymentFailure('stripe', 'checkout_session', 'checkout_error', (e && e.message) || 'checkout failed');
     paying = false;
     state = 'pay-error'; render();
   }
@@ -277,10 +300,15 @@ async function renderPayPal() {
           state = 'success'; render();
         } catch (e) {
           console.error(e);
+          reportPaymentFailure('paypal', 'capture', 'capture_error', (e && e.message) || 'capture failed');
           state = 'pay-error'; render();
         }
       },
-      onError: (err) => { console.error(err); state = 'pay-error'; render(); },
+      onError: (err) => {
+        console.error(err);
+        reportPaymentFailure('paypal', 'button_error', 'paypal_on_error', (err && err.message) || 'PayPal checkout error');
+        state = 'pay-error'; render();
+      },
     }).render('#paypal-area').then(() => {
       const d = document.getElementById('or-divider');
       if (d) d.style.display = '';

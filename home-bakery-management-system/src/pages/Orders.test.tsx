@@ -32,6 +32,8 @@ vi.mock("../context/StoreContext", () => ({
 }));
 
 vi.mock("../utils/api", () => ({
+  createOrderPayLinkApi: vi.fn(async () => ({ ok: true, url: "https://muy-rico.com/pay-order.html?o=68&t=abc" })),
+  fetchOrders: vi.fn(async () => []),
   generateOrderLabels: vi.fn(async () => ({ ok: true })),
   receiptHtmlUrl: () => "",
   fetchOrder: vi.fn(async () => ({ order: {}, events: [] })),
@@ -103,5 +105,57 @@ describe("Orders unpaid filter", () => {
     const rows = Array.from(container.querySelectorAll("tbody tr"));
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain("MR-68");
+  });
+});
+
+describe("Orders stuck-in-checkout filter", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    store.orders = [mkOrder({})];
+  });
+
+  it("loads awaiting_payment orders and surfaces the Stuck in Checkout badge", async () => {
+    const { fetchOrders } = await import("../utils/api");
+    const awaitingRow = {
+      id: 95,
+      customer_name: "Samantha Wieringa",
+      phone: "616-555-0101",
+      email: "sam@example.com",
+      language: "en",
+      items_json: "[]",
+      source: "website",
+      status: "awaiting_payment",
+      payment_method: "paypal",
+      payment_sub_method: null,
+      payment_status: "unpaid",
+      total_cents: 1600,
+      subtotal_cents: 1600,
+      discount_cents: 0,
+      pickup_date: "2026-12-24",
+      created_at: "2026-12-21 20:00:00",
+      notes: "",
+      inventory_deducted: 0,
+      food_coloring: null,
+    } as any;
+    vi.mocked(fetchOrders).mockReset();
+    vi.mocked(fetchOrders).mockResolvedValue([awaitingRow]);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Orders search="" setPage={() => {}} setLabelFilter={() => {}} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("1 Stuck in Checkout");
+    await act(async () => {
+      clickByText(container, "1 Stuck in Checkout");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("MR-95");
+    expect(container.textContent).toContain("Samantha Wieringa");
   });
 });

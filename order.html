@@ -1431,6 +1431,7 @@
                   <span class="lang-fade" data-es="Ya envié el pago" data-en="I've sent the payment">I've sent the payment</span>
                 </button>
               </div>
+              <div id="order-payment-help" style="display:none;margin-top:14px;padding:14px 16px;border-radius:14px;background:#FAF6EC;border:1px solid rgba(30,70,54,0.22);font-size:0.88rem;line-height:1.45;color:#243B30;"></div>
             </div>
 
             <p class="payment-back">
@@ -1949,21 +1950,27 @@
               const errorEl = document.getElementById('paypal-error');
               errorEl.textContent = e.message || (currentLang === 'en' ? 'Payment failed.' : 'Pago fallido.');
               errorEl.style.display = 'block';
+              reportPaymentFailure('paypal', 'capture', 'capture_error', e.message || 'Capture failed');
+              showPaymentRecoveryBox('paypal');
               btnContainer.innerHTML = '';
               paypalRendered = false;
               renderPayPalButtons();
             });
           },
-          onError: function () {
+          onError: function (err) {
             const errorEl = document.getElementById('paypal-error');
             errorEl.textContent =
               currentLang === 'en' ? 'Payment failed. Please try again.' : 'Pago fallido. Intenta de nuevo.';
             errorEl.style.display = 'block';
+            reportPaymentFailure('paypal', 'button_error', 'paypal_on_error', (err && err.message) || 'PayPal checkout error');
+            showPaymentRecoveryBox('paypal');
           }
         }).render('#paypal-button-container');
       } catch (e) {
         document.getElementById('paypal-button-container').textContent =
           currentLang === 'en' ? 'Venmo/PayPal could not load.' : 'Venmo/PayPal no se pudo cargar.';
+        reportPaymentFailure('paypal', 'render_error', 'paypal_render_error', (e && e.message) || 'PayPal render error');
+        showPaymentRecoveryBox('paypal');
       }
     }
 
@@ -2005,6 +2012,49 @@
         });
     }
 
+    function reportPaymentFailure(provider, stage, errorCode, errorMessage) {
+      if (!pendingOrderId) return;
+      try {
+        fetch(ORDER_API + '/api/public/payment-failed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entity_type: 'order',
+            entity_id: Number(pendingOrderId),
+            provider: provider || 'stripe',
+            stage: stage || 'checkout',
+            error_code: String(errorCode || ''),
+            error_message: String(errorMessage || ''),
+            page: '/order',
+          }),
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function showPaymentRecoveryBox(failedProvider) {
+      const box = document.getElementById('order-payment-help');
+      if (!box) return;
+      const ordNum = pendingOrderId ? '#' + escapeHtml(pendingOrderId) : '';
+      const isEs = currentLang !== 'en';
+      const ppTab = document.getElementById('tab-paypal');
+      const ppVisible = ppTab && ppTab.style.display !== 'none';
+      const msg = isEs
+        ? `¡No te preocupes — tu pedido ${ordNum} está guardado! Puedes intentar de nuevo, o envíanos un texto/llámanos al (616) 218-3582 y te enviamos un enlace rápido de pago.`
+        : `Don't worry — your order ${ordNum} is saved! You can try again, or text/call us at (616) 218-3582 and we'll send you a quick payment link right away.`;
+      const altBtn = (failedProvider === 'paypal')
+        ? `<button type="button" class="btn btn-coral" style="padding:8px 14px;font-size:13px;" onclick="switchPaymentTab('card')">${isEs ? 'Pagar con Tarjeta / Apple Pay' : 'Pay with Card / Apple Pay instead'}</button>`
+        : (ppVisible
+          ? `<button type="button" class="btn" style="padding:8px 14px;font-size:13px;" onclick="switchPaymentTab('paypal')">${isEs ? 'Probar PayPal / Venmo' : 'Try PayPal / Venmo instead'}</button>`
+          : '');
+      box.innerHTML = `<p style="margin:0 0 10px;font-weight:600;">${msg}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <a href="sms:+16162183582" class="btn" style="padding:8px 14px;font-size:13px;text-decoration:none;border:1px solid rgba(30,70,54,0.3);color:#1E4636;">${isEs ? 'Enviar texto (616) 218-3582' : 'Text (616) 218-3582'}</a>
+          <a href="tel:+16162183582" class="btn" style="padding:8px 14px;font-size:13px;text-decoration:none;border:1px solid rgba(30,70,54,0.3);color:#1E4636;">${isEs ? 'Llamar' : 'Call (616) 218-3582'}</a>
+          ${altBtn}
+        </div>`;
+      box.style.display = 'block';
+    }
+
     function initPayment() {
       // Reset transient state for a fresh payment attempt (edit-info → resubmit)
       paymentActive = true;
@@ -2012,6 +2062,8 @@
       if (stripeErr) stripeErr.style.display = 'none';
       const paypalErr = document.getElementById('paypal-error');
       if (paypalErr) paypalErr.style.display = 'none';
+      const helpBox = document.getElementById('order-payment-help');
+      if (helpBox) helpBox.style.display = 'none';
 
       // Fetch CashApp/Venmo handles for manual-pay tab (best-effort)
       try {
@@ -2047,6 +2099,14 @@
             }
             stripeElements = stripe.elements({ clientSecret: data.clientSecret });
             paymentElementInstance = stripeElements.create('payment');
+            paymentElementInstance.on('loaderror', function (ev) {
+              const errMsg = (ev && ev.error && ev.error.message) || 'Stripe Element failed to load';
+              const errCode = (ev && ev.error && ev.error.code) || 'element_loaderror';
+              const errorEl = document.getElementById('stripe-error');
+              if (errorEl) { errorEl.textContent = errMsg; errorEl.style.display = 'block'; }
+              reportPaymentFailure('stripe', 'element_load', errCode, errMsg);
+              showPaymentRecoveryBox('stripe');
+            });
             paymentElementInstance.mount('#stripe-payment-element');
 
             const payBtn = document.getElementById('stripe-pay-btn');
@@ -2072,6 +2132,8 @@
                 errorEl.textContent = error.message ||
                   (currentLang === 'en' ? 'Payment failed. Please try again.' : 'Pago fallido. Intenta de nuevo.');
                 errorEl.style.display = 'block';
+                reportPaymentFailure('stripe', 'confirm', error.decline_code || error.code || error.type || 'confirm_error', error.message || 'Payment failed');
+                showPaymentRecoveryBox('stripe');
                 payBtn.innerHTML = btnHTML;
                 payBtn.classList.remove('btn-loading');
                 paymentActive = true;
@@ -2085,6 +2147,8 @@
           const errorEl = document.getElementById('stripe-error');
           errorEl.textContent = err.message || 'Could not initialize payment.';
           errorEl.style.display = 'block';
+          reportPaymentFailure('stripe', 'init', 'init_error', err.message || 'Could not initialize payment.');
+          showPaymentRecoveryBox('stripe');
         });
 
       loadPayPal();

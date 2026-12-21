@@ -99,6 +99,9 @@ export default {
       if (path === "/stripe-domains/ensure" && request.method === "POST") {
         return await handleEnsureStripePaymentMethodDomains(env);
       }
+      if (path === "/health/payments" && request.method === "GET") {
+        return await handlePaymentHealth(request, env);
+      }
     } catch (err) {
       console.error("checkout worker error:", err);
       return json({ error: String(err && err.message || err) }, 500);
@@ -243,6 +246,47 @@ async function handleStripeWebhook(request, env) {
       : obj.amount;
     const ok = await markOrderPaidViaApi(orderId, "stripe", env, subMethod, settledCents);
     if (!ok) return json({ error: "mark-paid failed" }, 500);
+  } else if (event.type === "payment_intent.payment_failed") {
+    const obj = event.data && event.data.object ? event.data.object : {};
+    const meta = obj.metadata || {};
+    const err = obj.last_payment_error || {};
+    if (meta.order_id && meta.kind !== "market_sale") {
+      await notifyInternalPaymentFailure(env, {
+        entity_type: "order",
+        entity_id: Number(meta.order_id),
+        provider: "stripe",
+        stage: "webhook",
+        error_code: err.decline_code || err.code || "payment_failed",
+        error_message: err.message || "Stripe payment failed",
+        page: "stripe-webhook",
+      });
+    }
+  } else if (event.type === "checkout.session.async_payment_failed") {
+    const obj = event.data && event.data.object ? event.data.object : {};
+    const meta = obj.metadata || {};
+    let entityType = "order";
+    let entityId = Number(obj.client_reference_id || meta.order_id || 0);
+    if (meta.kind === "quote_deposit" && meta.quote_id) {
+      entityType = "quote";
+      entityId = Number(meta.quote_id);
+    } else if (meta.kind === "invoice" && meta.invoice_id) {
+      entityType = "invoice";
+      entityId = Number(meta.invoice_id);
+    } else if (meta.kind === "order_balance" && meta.order_id) {
+      entityType = "order";
+      entityId = Number(meta.order_id);
+    }
+    if (entityId > 0) {
+      await notifyInternalPaymentFailure(env, {
+        entity_type: entityType,
+        entity_id: entityId,
+        provider: "stripe",
+        stage: "async_payment_failed",
+        error_code: "async_payment_failed",
+        error_message: "Stripe async checkout payment failed",
+        page: "stripe-webhook",
+      });
+    }
   } else {
     // Acknowledge but ignore other event types (e.g. checkout.session.async_payment_*)
     console.log("stripe event ignored:", event.type);
@@ -564,7 +608,18 @@ async function handleCreatePaymentIntent(request, env) {
     body: params,
   });
   const pi = await res.json();
-  if (pi.error) return json({ error: pi.error.message }, 400);
+  if (pi.error) {
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "order",
+      entity_id: Number(orderId),
+      provider: "stripe",
+      stage: "create_intent",
+      error_code: pi.error.code || "create_intent_error",
+      error_message: pi.error.message || "Could not create PaymentIntent",
+      page: "checkout-worker",
+    });
+    return json({ error: pi.error.message }, 400);
+  }
   return json({ clientSecret: pi.client_secret });
 }
 
@@ -594,6 +649,15 @@ async function handlePayPalCapture(request, env) {
   const paypalOrder = await orderRes.json();
   if (!orderRes.ok) {
     console.error("paypal order lookup failed", JSON.stringify(paypalOrder));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "order",
+      entity_id: Number(orderId),
+      provider: "paypal",
+      stage: "lookup",
+      error_code: paypalOrder?.details?.[0]?.issue || paypalOrder?.name || "paypal_lookup_failed",
+      error_message: paypalOrder?.details?.[0]?.description || paypalOrder?.message || "Could not verify PayPal order",
+      page: "checkout-worker",
+    });
     return json({ error: "Could not verify PayPal order" }, 400);
   }
   const ppCents = Math.round(parseFloat(paypalOrder.purchase_units?.[0]?.amount?.value || "0") * 100);
@@ -619,6 +683,15 @@ async function handlePayPalCapture(request, env) {
 
   if (!captureRes.ok || captureData.status !== "COMPLETED") {
     console.error("paypal capture failed", JSON.stringify(captureData));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "order",
+      entity_id: Number(orderId),
+      provider: "paypal",
+      stage: "capture",
+      error_code: captureData?.details?.[0]?.issue || captureData?.name || "capture_failed",
+      error_message: captureData?.details?.[0]?.description || captureData?.message || "PayPal capture failed",
+      page: "checkout-worker",
+    });
     return json({ error: captureData.message || "Capture failed" }, 400);
   }
 
@@ -887,6 +960,15 @@ async function handleInvoicePayPalCapture(request, env) {
   const captureData = await captureRes.json();
   if (!captureRes.ok || captureData.status !== "COMPLETED") {
     console.error("paypal invoice capture failed", JSON.stringify(captureData));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "invoice",
+      entity_id: Number(id),
+      provider: "paypal",
+      stage: "capture",
+      error_code: captureData?.details?.[0]?.issue || captureData?.name || "capture_failed",
+      error_message: captureData?.details?.[0]?.description || captureData?.message || "PayPal invoice capture failed",
+      page: "checkout-worker",
+    });
     return json({ error: captureData.message || "Capture failed" }, 400);
   }
 
@@ -983,6 +1065,15 @@ async function handleOrderPayPalCapture(request, env) {
   const captureData = await captureRes.json();
   if (!captureRes.ok || captureData.status !== "COMPLETED") {
     console.error("paypal order balance capture failed", JSON.stringify(captureData));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "order",
+      entity_id: Number(id),
+      provider: "paypal",
+      stage: "capture",
+      error_code: captureData?.details?.[0]?.issue || captureData?.name || "capture_failed",
+      error_message: captureData?.details?.[0]?.description || captureData?.message || "PayPal balance capture failed",
+      page: "checkout-worker",
+    });
     return json({ error: captureData.message || "Capture failed" }, 400);
   }
 
@@ -1077,7 +1168,16 @@ async function handleQuoteDepositPayPalCapture(request, env) {
   });
   const paypalOrder = await orderRes.json();
   if (!orderRes.ok) {
-    console.error("paypal order lookup failed", JSON.stringify(paypalOrder));
+    console.error("paypal quote order lookup failed", JSON.stringify(paypalOrder));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "quote",
+      entity_id: Number(id),
+      provider: "paypal",
+      stage: "lookup",
+      error_code: paypalOrder?.details?.[0]?.issue || paypalOrder?.name || "paypal_lookup_failed",
+      error_message: paypalOrder?.details?.[0]?.description || paypalOrder?.message || "Could not verify PayPal quote order",
+      page: "checkout-worker",
+    });
     return json({ error: "Could not verify PayPal order" }, 400);
   }
   const ppCents = Math.round(parseFloat(paypalOrder.purchase_units?.[0]?.amount?.value || "0") * 100);
@@ -1105,6 +1205,15 @@ async function handleQuoteDepositPayPalCapture(request, env) {
   const captureData = await captureRes.json();
   if (!captureRes.ok || captureData.status !== "COMPLETED") {
     console.error("paypal quote deposit capture failed", JSON.stringify(captureData));
+    await notifyInternalPaymentFailure(env, {
+      entity_type: "quote",
+      entity_id: Number(id),
+      provider: "paypal",
+      stage: "capture",
+      error_code: captureData?.details?.[0]?.issue || captureData?.name || "capture_failed",
+      error_message: captureData?.details?.[0]?.description || captureData?.message || "PayPal quote capture failed",
+      page: "checkout-worker",
+    });
     return json({ error: captureData.message || "Capture failed" }, 400);
   }
 
@@ -1310,6 +1419,87 @@ async function handleEnsureStripePaymentMethodDomains(env) {
     lastStripeDomainEnsure = { at: now, payload };
   }
   return json(payload);
+}
+
+async function notifyInternalPaymentFailure(env, payload) {
+  try {
+    await ordersApiFetch(env, "/api/internal/payment-failed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    console.error("notifyInternalPaymentFailure failed:", err);
+  }
+}
+
+async function handlePaymentHealth(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  const checkedAt = new Date().toISOString();
+  const issues = [];
+  const stripeConfigured = Boolean(env.STRIPE_PUBLISHABLE_KEY && env.STRIPE_SECRET_KEY);
+  let stripeApiOk = false;
+  const domains = [];
+
+  if (!stripeConfigured) {
+    issues.push("Stripe API keys are not configured on muy-rico-checkout");
+  } else {
+    const listRes = await stripeFormRequest(env.STRIPE_SECRET_KEY, "/v1/payment_method_domains?limit=50");
+    if (!listRes.ok) {
+      issues.push("Stripe API check failed: " + (listRes.data?.error?.message || `HTTP ${listRes.status}`));
+    } else {
+      stripeApiOk = true;
+      const existing = Array.isArray(listRes.data?.data) ? listRes.data.data : [];
+      for (const domainName of OWN_STRIPE_DOMAINS) {
+        const dom = existing.find((d) => String(d.domain_name || "").toLowerCase() === domainName);
+        if (!dom) {
+          issues.push(`Stripe domain missing: ${domainName}`);
+          domains.push({ domain_name: domainName, enabled: false, apple_pay: "missing", google_pay: "missing", link: "missing" });
+          continue;
+        }
+        const entry = {
+          domain_name: domainName,
+          enabled: Boolean(dom.enabled),
+          apple_pay: dom.apple_pay?.status || "unknown",
+          google_pay: dom.google_pay?.status || "unknown",
+          link: dom.link?.status || "unknown",
+        };
+        domains.push(entry);
+        if (!entry.enabled) issues.push(`Stripe domain disabled: ${domainName}`);
+        if (entry.apple_pay !== "active") issues.push(`${domainName} apple_pay status: ${entry.apple_pay}`);
+        if (entry.google_pay !== "active") issues.push(`${domainName} google_pay status: ${entry.google_pay}`);
+        if (entry.link !== "active") issues.push(`${domainName} link status: ${entry.link}`);
+      }
+    }
+  }
+
+  const paypalEnabled = String(env.PAYPAL_ENABLED ?? "1").trim() !== "0";
+  let paypalAuthOk = null;
+  if (paypalEnabled) {
+    const auth = await paypalAuth(env);
+    paypalAuthOk = Boolean(auth);
+    if (!paypalAuthOk) {
+      issues.push("PayPal OAuth token check failed");
+    }
+  }
+
+  return json({
+    ok: issues.length === 0,
+    checked_at: checkedAt,
+    issues,
+    stripe: {
+      configured: stripeConfigured,
+      api_ok: stripeApiOk,
+      domains,
+    },
+    paypal: {
+      enabled: paypalEnabled,
+      status: paypalEnabled ? (paypalAuthOk ? "active" : "error") : "paused",
+      auth_ok: paypalAuthOk,
+    },
+  });
 }
 
 function formatCardSubMethodFromCharge(charge) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   CalendarClock,
   Check,
@@ -16,6 +17,7 @@ import {
   Printer,
   RefreshCw,
   Share2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Truck,
@@ -44,11 +46,13 @@ import {
   createWeeklyDropApi,
   deleteWeeklyDropApi,
   fetchMarketItems,
+  fetchPaymentHealthApi,
   fetchWeeklyDropAnalyticsApi,
   fetchWeeklyDropOrdersApi,
   fetchWeeklyDropPreviewTokenApi,
   fetchWeeklyDropsApi,
   fetchWeeklyDropSubscribersApi,
+  type PaymentHealthResponse,
   updateStorefrontModeApi,
   updateWeeklyDropApi,
   uploadImage,
@@ -242,7 +246,23 @@ export default function WeeklySale() {
   const [loadedSnapshot, setLoadedSnapshot] = useState<string>("");
   const [serverStaleAt, setServerStaleAt] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [healthBusy, setHealthBusy] = useState(false);
+  const [healthData, setHealthData] = useState<PaymentHealthResponse | null>(null);
   const [flavorUploadingKey, setFlavorUploadingKey] = useState<string | null>(null);
+
+  const handleCheckPaymentHealth = async () => {
+    setHealthOpen(true);
+    setHealthBusy(true);
+    try {
+      const res = await fetchPaymentHealthApi();
+      setHealthData(res);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not check payment health");
+    } finally {
+      setHealthBusy(false);
+    }
+  };
 
   const isDirty = useMemo(() => {
     if (!draft || isNewUnsaved) return false;
@@ -967,6 +987,15 @@ export default function WeeklySale() {
             )}
             <button
               type="button"
+              disabled={healthBusy}
+              onClick={handleCheckPaymentHealth}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sand-200 bg-white px-3 py-2 text-xs font-semibold text-cocoa hover:bg-sand-50 disabled:opacity-50"
+            >
+              <ShieldCheck size={14} className={healthData ? (healthData.ok ? "text-emerald-600" : "text-hibiscus") : "text-palm"} />
+              {healthBusy ? "Checking…" : "Payment Health"}
+            </button>
+            <button
+              type="button"
               onClick={handleLoadChristmasPreset}
               className="inline-flex items-center gap-1.5 rounded-xl border border-palm/30 bg-palm/10 px-3 py-2 text-xs font-semibold text-palm hover:bg-palm/15"
             >
@@ -988,6 +1017,128 @@ export default function WeeklySale() {
             </button>
           </div>
         </div>
+
+        {healthOpen && (
+          <div className="rounded-xl border border-sand-200 bg-sand-50/70 p-3.5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {healthBusy ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-sand-200 px-2.5 py-1 font-semibold text-cocoa">
+                    <RefreshCw size={12} className="animate-spin" /> Checking Stripe &amp; PayPal…
+                  </span>
+                ) : healthData?.ok ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-1 font-semibold text-emerald-900">
+                    <ShieldCheck size={13} /> All Payment Systems Healthy
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-hibiscus/15 px-2.5 py-1 font-semibold text-hibiscus">
+                    <AlertTriangle size={13} /> Action Needed
+                  </span>
+                )}
+                {healthData && (
+                  <span className="text-cocoa-muted">
+                    Checked {new Date(healthData.checked_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={healthBusy}
+                  onClick={handleCheckPaymentHealth}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sand-200 bg-white px-2.5 py-1 font-semibold text-cocoa hover:bg-sand-50 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} /> Recheck
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHealthOpen(false)}
+                  className="rounded-lg px-2 py-1 font-semibold text-cocoa-muted hover:text-cocoa"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {healthData && (
+              <>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="rounded-lg border border-sand-200 bg-white p-2.5">
+                    <div className="font-semibold text-cocoa-muted">Stripe API &amp; Wallets</div>
+                    <div className="mt-1 font-bold text-cocoa">
+                      {healthData.checkout.stripe?.api_ok ? "Connected" : "Issue Detected"}
+                    </div>
+                    <div className="mt-1 space-y-0.5 text-[11px] text-cocoa-muted">
+                      {(healthData.checkout.stripe?.domains || []).map((d) => (
+                        <div key={d.domain_name}>
+                          {d.domain_name}: Apple Pay <strong>{d.apple_pay}</strong> · GPay <strong>{d.google_pay}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-sand-200 bg-white p-2.5">
+                    <div className="font-semibold text-cocoa-muted">PayPal / Venmo</div>
+                    <div className="mt-1 font-bold text-cocoa">
+                      {healthData.checkout.paypal?.status === "paused"
+                        ? "Paused (Hidden)"
+                        : healthData.checkout.paypal?.status === "active"
+                          ? "Active"
+                          : "Error"}
+                    </div>
+                    <div className="mt-1 text-[11px] text-cocoa-muted">
+                      {healthData.checkout.paypal?.status === "paused"
+                        ? "PAYPAL_ENABLED=0 while account limitation clears"
+                        : healthData.checkout.paypal?.auth_ok
+                          ? "OAuth token check passed"
+                          : "OAuth token check failed"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-sand-200 bg-white p-2.5">
+                    <div className="font-semibold text-cocoa-muted">Stuck in Checkout (15m+)</div>
+                    <div className={`mt-1 text-base font-bold ${healthData.stuck_orders_count > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                      {healthData.stuck_orders_count}
+                    </div>
+                    <div className="text-[11px] text-cocoa-muted">
+                      Unpaid orders retained 24h in Orders → Awaiting Payment
+                    </div>
+                  </div>
+                </div>
+
+                {Array.isArray(healthData.checkout.issues) && healthData.checkout.issues.length > 0 && (
+                  <div className="rounded-lg border border-hibiscus/30 bg-hibiscus/10 p-2.5 text-hibiscus">
+                    <div className="font-bold">Issues:</div>
+                    <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                      {healthData.checkout.issues.map((issue, i) => (
+                        <li key={i}>{issue}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {healthData.recent_alerts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-cocoa-muted">Recent Payment Alerts (last 7 days)</div>
+                    <div className="max-h-40 overflow-y-auto rounded-lg border border-sand-200 bg-white divide-y divide-sand-100">
+                      {healthData.recent_alerts.map((al) => (
+                        <div key={al.id} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+                          <div className="min-w-0">
+                            <span className="font-bold text-cocoa">{al.kind.replace(/_/g, " ")}</span>
+                            {al.entity_id != null && <span className="ml-1 text-cocoa-muted">#{al.entity_id}</span>}
+                            {al.customer_name && <span className="ml-1 text-cocoa">· {al.customer_name}</span>}
+                            {al.error_message && <span className="ml-1 text-hibiscus">— {al.error_message}</span>}
+                          </div>
+                          <span className="shrink-0 text-cocoa-muted">
+                            {new Date(al.created_at.replace(" ", "T") + (al.created_at.includes("Z") ? "" : "Z")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           {MODE_OPTIONS.map((opt) => {

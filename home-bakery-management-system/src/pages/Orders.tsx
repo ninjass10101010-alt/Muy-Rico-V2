@@ -1,14 +1,14 @@
-import { useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, Tag, Trash2, Wallet } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, ChevronDown, Copy, Tag, Trash2, Wallet } from "lucide-react";
 import { useStore } from "../context/StoreContext";
 import Badge from "../components/ui/Badge";
 import ProductIcon from "../components/ProductIcon";
 import Modal from "../components/ui/Modal";
 import EditOrderModal from "../components/EditOrderModal";
 import { formatCurrency, formatDate, formatDateTime, PAYMENT_METHOD_LABELS, ONLINE_ONLY, formatPaymentSubMethod, dueTier, urgencyRank, DUE_TIER_LABELS } from "../utils/format";
-import { generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents } from "../utils/api";
+import { createOrderPayLinkApi, fetchOrders, generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents } from "../utils/api";
 import type { ApiOrderEvent } from "../utils/api";
-import type { Order, OrderStatus, PaymentMethod } from "../types";
+import type { Order, OrderSource, OrderStatus, PaymentMethod } from "../types";
 import type { Page } from "../App";
 
 const STATUS_FLOW: OrderStatus[] = ["pending", "in-progress", "ready", "completed", "cancelled"];
@@ -27,15 +27,30 @@ const UNDETERMINED_PAYMENT =
 // "failed" alone rendered "Could not confirm the payment." in success green.
 const isFailureMsg = (msg: string) => /failed|Could not|could not/.test(msg);
 
-export default function Orders({ search, setPage, setLabelFilter }: {
+export default function Orders({
+  search,
+  setPage,
+  setLabelFilter,
+  initialFilter,
+  onInitialFilterApplied,
+}: {
   search: string;
   setPage: (p: Page) => void;
   setLabelFilter: (filter: string | null) => void;
+  initialFilter?: { status?: string; payment?: string } | null;
+  onInitialFilterApplied?: () => void;
 }) {
   const { orders, products, payments, customers, apiDeductInventory, recordPayment, profile, apiUpdateOrder, apiDeleteOrder, handleRelinkOrder, refreshOrders, refreshPayments, refreshLabelTemplates, receipts, resendReceipt, generateReceipt, handleSendOrderStatement, handleSendOverdueStatements } = useStore();
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [payFilter, setPayFilter] = useState<string>("all");
+
+  useEffect(() => {
+    if (!initialFilter) return;
+    if (initialFilter.status !== undefined) setStatusFilter(initialFilter.status);
+    if (initialFilter.payment !== undefined) setPayFilter(initialFilter.payment);
+    onInitialFilterApplied?.();
+  }, [initialFilter, onInitialFilterApplied]);
   const [selected, setSelected] = useState<Order | null>(null);
   const [payFor, setPayFor] = useState<Order | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
@@ -64,20 +79,6 @@ export default function Orders({ search, setPage, setLabelFilter }: {
   const [editOrder, setEditOrder] = useState<Order | null>(null);
   const eventsFetchId = useRef<number | null>(null);
 
-  const filtered = useMemo(() => {
-    return orders
-      .filter((o) => (statusFilter === "all" ? true : o.status === statusFilter))
-      .filter((o) => (sourceFilter === "all" ? true : o.source === sourceFilter))
-      .filter((o) => (payFilter === "all" ? true : o.paymentStatus === payFilter))
-      .filter((o) =>
-        search
-          ? o.customerName.toLowerCase().includes(search.toLowerCase()) ||
-            o.orderNumber.toLowerCase().includes(search.toLowerCase())
-          : true,
-      )
-      .sort((a, b) => urgencyRank(a) - urgencyRank(b));
-  }, [orders, statusFilter, sourceFilter, payFilter, search]);
-
   const lastStatementAt = useMemo(() => {
     const sent = orderEvents.filter((e) => e.event === "statement:sent");
     return sent.length ? sent[sent.length - 1].created_at : null;
@@ -96,6 +97,80 @@ export default function Orders({ search, setPage, setLabelFilter }: {
 
   const [bulkStmtBusy, setBulkStmtBusy] = useState(false);
   const [bulkStmtMsg, setBulkStmtMsg] = useState("");
+  const [awaitingOrders, setAwaitingOrders] = useState<Order[]>([]);
+  const [payLinkBusy, setPayLinkBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchOrders({ status: "awaiting_payment" })
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const mapped: Order[] = rows.map((r) => {
+          let items: Order["items"] = [];
+          try { items = JSON.parse(r.items_json); } catch { /* ignore */ }
+          return {
+            id: String(r.id),
+            orderNumber: `MR-${r.id}`,
+            customerId: r.customer_id || null,
+            customerName: r.customer_name,
+            phone: r.phone || "",
+            email: r.email || "",
+            language: (r.language === "en" ? "en" : "es") as Order["language"],
+            items,
+            source: (r.source === "in-person" ? "in-person" : "website") as OrderSource,
+            status: (r.status === "done" ? "completed" : r.status) as Order["status"],
+            paymentMethod: r.payment_method as Order["paymentMethod"],
+            paymentSubMethod: r.payment_sub_method || null,
+            paymentStatus: r.payment_status as Order["paymentStatus"],
+            subtotal: (r.subtotal_cents ?? r.total_cents) / 100,
+            discount: (r.discount_cents ?? 0) / 100,
+            total: r.total_cents / 100,
+            dueDate: r.pickup_date,
+            createdAt: r.created_at,
+            notes: r.notes || "",
+            inventoryDeducted: Number(r.inventory_deducted) === 1,
+            foodColoring: r.food_coloring || null,
+            weeklyDropId: r.weekly_drop_id || null,
+            fulfillmentType: r.fulfillment_type || null,
+            fulfillmentLabel: r.fulfillment_label || null,
+            deliveryAddress: r.delivery_address || null,
+            deliveryZip: r.delivery_zip || null,
+            deliveryZoneName: r.delivery_zone_name || null,
+            deliveryFeeCents: r.delivery_fee_cents || 0,
+          };
+        });
+        setAwaitingOrders(mapped);
+      })
+      .catch(() => {
+        if (active) setAwaitingOrders([]);
+      });
+    return () => { active = false; };
+  }, [orders, statusFilter]);
+
+  const filtered = useMemo(() => {
+    const baseList = statusFilter === "awaiting_payment" ? awaitingOrders : orders;
+    return baseList
+      .filter((o) => {
+        if (statusFilter === "all") return true;
+        if (statusFilter === "active") return o.status === "pending" || o.status === "in-progress";
+        return o.status === statusFilter;
+      })
+      .filter((o) => (sourceFilter === "all" ? true : o.source === sourceFilter))
+      .filter((o) => {
+        if (payFilter === "all") return true;
+        if (payFilter === "unpaid_partial") {
+          return o.paymentStatus === "unpaid" || o.paymentStatus === "partial";
+        }
+        return o.paymentStatus === payFilter;
+      })
+      .filter((o) =>
+        search
+          ? o.customerName.toLowerCase().includes(search.toLowerCase()) ||
+            o.orderNumber.toLowerCase().includes(search.toLowerCase())
+          : true,
+      )
+      .sort((a, b) => urgencyRank(a) - urgencyRank(b));
+  }, [orders, awaitingOrders, statusFilter, sourceFilter, payFilter, search]);
 
   async function updateStatus(order: Order, status: OrderStatus) {
     try {
@@ -191,7 +266,7 @@ export default function Orders({ search, setPage, setLabelFilter }: {
         <FilterSelect
           value={statusFilter}
           onChange={setStatusFilter}
-          options={["all", ...STATUS_FLOW, "awaiting_payment"]}
+          options={["all", "active", ...STATUS_FLOW, "awaiting_payment"]}
           label="Status"
         />
         <FilterSelect
@@ -203,7 +278,7 @@ export default function Orders({ search, setPage, setLabelFilter }: {
         <FilterSelect
           value={payFilter}
           onChange={setPayFilter}
-          options={["all", "unpaid", "partial", "paid"]}
+          options={["all", "unpaid_partial", "unpaid", "partial", "paid"]}
           label="Payment"
         />
         <span className="ml-auto text-sm text-cocoa-muted">{filtered.length} orders</span>
@@ -221,10 +296,19 @@ export default function Orders({ search, setPage, setLabelFilter }: {
         const overdue = active.filter((o) => dueTier(o.dueDate, o.status) === "overdue").length;
         const today = active.filter((o) => dueTier(o.dueDate, o.status) === "today").length;
         const unpaid = active.filter((o) => o.paymentStatus === "unpaid").length;
-        if (!overdue && !today && !unpaid && overdueStatementCandidates.length === 0) return null;
+        const stuck = awaitingOrders.length;
+        if (!overdue && !today && !unpaid && !stuck && overdueStatementCandidates.length === 0) return null;
         return (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-cocoa-muted">Needs attention:</span>
+            {stuck > 0 && (
+              <button
+                onClick={() => { setStatusFilter("awaiting_payment"); setPayFilter("all"); }}
+                className="rounded-full bg-amber-100 px-2.5 py-1 font-semibold text-amber-900 ring-1 ring-inset ring-amber-300 transition hover:bg-amber-200"
+              >
+                {stuck} Stuck in Checkout
+              </button>
+            )}
             {overdue > 0 && (
               <button
                 onClick={() => setStatusFilter("all")}
@@ -319,7 +403,17 @@ export default function Orders({ search, setPage, setLabelFilter }: {
                     {o.email && <span className="block text-[10px] text-cocoa-muted/70">{o.email}</span>}
                   </td>
                   <td className="px-4 py-3">
-                    <Badge tone={o.source}>{o.source}</Badge>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Badge tone={o.source}>{o.source}</Badge>
+                      {o.weeklyDropId && (
+                        <span className="rounded-full bg-palm/10 px-2 py-0.5 text-[10px] font-semibold text-palm">
+                          Weekly
+                        </span>
+                      )}
+                    </div>
+                    {o.fulfillmentLabel && (
+                      <span className="mt-0.5 block text-[10px] text-cocoa-muted">{o.fulfillmentLabel}</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     {tier === "overdue" || tier === "today" || tier === "tomorrow" || tier === "this-week" ? (
@@ -500,6 +594,12 @@ export default function Orders({ search, setPage, setLabelFilter }: {
                 <span>Subtotal</span>
                 <span>{formatCurrency(selected.subtotal)}</span>
               </div>
+              {Number(selected.deliveryFeeCents) > 0 && (
+                <div className="flex justify-between text-cocoa-muted">
+                  <span>{selected.fulfillmentType === "meetup" ? "GR Meetup Fee" : "Delivery Fee"}</span>
+                  <span>{formatCurrency(Number(selected.deliveryFeeCents) / 100)}</span>
+                </div>
+              )}
               {selected.discount > 0 && (
                 <div className="flex justify-between text-cocoa-muted">
                   <span>Discount</span>
@@ -511,6 +611,22 @@ export default function Orders({ search, setPage, setLabelFilter }: {
                 <span>{formatCurrency(selected.total)}</span>
               </div>
             </div>
+            {(selected.fulfillmentLabel || selected.deliveryAddress) && (
+              <div className="rounded-xl border border-sand-200 bg-sand-50 p-3 text-xs text-cocoa space-y-1">
+                {selected.fulfillmentLabel && (
+                  <div className="font-semibold text-palm">
+                    {selected.weeklyDropId ? "Weekly Drop · " : ""}
+                    {selected.fulfillmentLabel}
+                  </div>
+                )}
+                {selected.deliveryAddress && (
+                  <div className="text-cocoa-muted">
+                    📍 {selected.deliveryAddress} {selected.deliveryZip || ""}
+                    {selected.deliveryZoneName ? ` (${selected.deliveryZoneName})` : ""}
+                  </div>
+                )}
+              </div>
+            )}
             {selected.notes && (
               <div className="rounded-xl bg-coral-light/20 p-3 text-sm text-cocoa">{selected.notes}</div>
             )}
@@ -801,6 +917,26 @@ export default function Orders({ search, setPage, setLabelFilter }: {
                     >
                       <Wallet size={16} /> {stmtBusy ? "Sending…" : "Send balance statement"}
                     </button>
+                    <button
+                      disabled={selected.status === "cancelled" || payLinkBusy}
+                      onClick={async () => {
+                        if (payLinkBusy) return;
+                        setPayLinkBusy(true);
+                        setStmtMsg("");
+                        try {
+                          const r = await createOrderPayLinkApi(Number(selected.id));
+                          await navigator.clipboard.writeText(r.url);
+                          setStmtMsg("Pay link copied — ready to text or email!");
+                        } catch (err: any) {
+                          setStmtMsg(err?.message || "Could not create pay link.");
+                        } finally {
+                          setPayLinkBusy(false);
+                        }
+                      }}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-palm/35 bg-palm/5 py-2 text-sm font-semibold text-palm transition hover:bg-palm/10 disabled:opacity-50"
+                    >
+                      <Copy size={15} /> {payLinkBusy ? "Generating…" : "Copy Pay Link"}
+                    </button>
                     {!selected.email && (
                       <div className="flex gap-2 items-center">
                         <input
@@ -1071,6 +1207,12 @@ export default function Orders({ search, setPage, setLabelFilter }: {
   );
 }
 
+const FILTER_OPTION_LABELS: Record<string, string> = {
+  active: "Active (In Progress)",
+  unpaid_partial: "Unpaid & Partial",
+  awaiting_payment: "Awaiting Payment",
+};
+
 function FilterSelect({
   value,
   onChange,
@@ -1091,7 +1233,7 @@ function FilterSelect({
       >
         {options.map((o) => (
           <option key={o} value={o}>
-            {o === "all" ? `All ${label}` : o}
+            {o === "all" ? `All ${label}` : (FILTER_OPTION_LABELS[o] || o)}
           </option>
         ))}
       </select>

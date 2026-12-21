@@ -2387,6 +2387,7 @@
             <div id="paypal-button-container"></div>
             <p id="paypal-error" class="payment-error" style="display:none;"></p>
           </div>
+          <div id="wk-payment-help" style="display:none;margin-top:1rem;padding:0.9rem 1rem;border-radius:14px;background:#FAF6EC;border:1px solid rgba(30,70,54,0.22);font-size:0.88rem;line-height:1.45;color:#243B30;"></div>
         </div>
 
         <!-- Step 4: Confirmed -->
@@ -4382,8 +4383,51 @@
       if (method === 'paypal' && !paypalRendered) renderPayPalButtons();
     }
 
+    function reportPaymentFailure(provider, stage, errorCode, errorMessage) {
+      if (!pendingOrderId || (typeof isPreviewMode !== 'undefined' && isPreviewMode)) return;
+      try {
+        fetch(ORDER_API + '/api/public/payment-failed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entity_type: 'order',
+            entity_id: Number(pendingOrderId),
+            provider: provider || 'stripe',
+            stage: stage || 'checkout',
+            error_code: String(errorCode || ''),
+            error_message: String(errorMessage || ''),
+            page: '/weekly',
+          }),
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function showPaymentRecoveryBox(failedProvider) {
+      const box = document.getElementById('wk-payment-help');
+      if (!box) return;
+      const ordNum = pendingOrderId ? '#' + escapeHtml(pendingOrderId) : '';
+      const isEs = currentLang === 'es';
+      const msg = isEs
+        ? `¡No te preocupes — tu pedido ${ordNum} está guardado! Puedes intentar de nuevo, o envíanos un texto/llámanos al (616) 218-3582 y te enviamos un enlace rápido de pago.`
+        : `Don't worry — your order ${ordNum} is saved! You can try again, or text/call us at (616) 218-3582 and we'll send you a quick payment link right away.`;
+      const altBtn = (failedProvider === 'paypal')
+        ? `<button type="button" class="btn btn-forest" style="padding:0.45rem 0.9rem;font-size:0.8rem;" onclick="switchPaymentTab('card')">${isEs ? 'Pagar con Tarjeta / Apple Pay' : 'Pay with Card / Apple Pay instead'}</button>`
+        : (paypalEnabled
+          ? `<button type="button" class="btn btn-ghost" style="padding:0.45rem 0.9rem;font-size:0.8rem;" onclick="switchPaymentTab('paypal')">${isEs ? 'Probar PayPal / Venmo' : 'Try PayPal / Venmo instead'}</button>`
+          : '');
+      box.innerHTML = `<p style="margin:0 0 0.65rem;font-weight:600;">${msg}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+          <a href="sms:+16162183582" class="btn btn-ghost" style="padding:0.45rem 0.9rem;font-size:0.8rem;text-decoration:none;">${isEs ? 'Enviar texto (616) 218-3582' : 'Text (616) 218-3582'}</a>
+          <a href="tel:+16162183582" class="btn btn-ghost" style="padding:0.45rem 0.9rem;font-size:0.8rem;text-decoration:none;">${isEs ? 'Llamar' : 'Call (616) 218-3582'}</a>
+          ${altBtn}
+        </div>`;
+      box.style.display = 'block';
+    }
+
     function initPayment() {
       paymentActive = true;
+      const helpBox = document.getElementById('wk-payment-help');
+      if (helpBox) helpBox.style.display = 'none';
       fetch(CHECKOUT_WORKER + '/stripe-config')
         .then(r => r.json())
         .then(config => {
@@ -4402,6 +4446,14 @@
             }
             stripeElements = stripe.elements({ clientSecret: data.clientSecret });
             paymentElementInstance = stripeElements.create('payment');
+            paymentElementInstance.on('loaderror', (ev) => {
+              const errMsg = (ev && ev.error && ev.error.message) || 'Stripe Element failed to load';
+              const errCode = (ev && ev.error && ev.error.code) || 'element_loaderror';
+              const errEl = document.getElementById('stripe-error');
+              if (errEl) { errEl.textContent = errMsg; errEl.style.display = 'block'; }
+              reportPaymentFailure('stripe', 'element_load', errCode, errMsg);
+              showPaymentRecoveryBox('stripe');
+            });
             paymentElementInstance.mount('#stripe-payment-element');
 
             const payBtn = document.getElementById('stripe-pay-btn');
@@ -4421,6 +4473,8 @@
                 const errEl = document.getElementById('stripe-error');
                 errEl.textContent = error.message || 'Payment failed';
                 errEl.style.display = 'block';
+                reportPaymentFailure('stripe', 'confirm', error.decline_code || error.code || error.type || 'confirm_error', error.message || 'Payment failed');
+                showPaymentRecoveryBox('stripe');
                 payBtn.disabled = false;
                 paymentActive = true;
               } else {
@@ -4433,6 +4487,8 @@
           const errEl = document.getElementById('stripe-error');
           errEl.textContent = err.message;
           errEl.style.display = 'block';
+          reportPaymentFailure('stripe', 'init', 'init_error', err.message || 'Could not start Stripe payment');
+          showPaymentRecoveryBox('stripe');
         });
 
       loadPayPal();
@@ -4492,9 +4548,11 @@
             const errEl = document.getElementById('paypal-error');
             errEl.textContent = err.message;
             errEl.style.display = 'block';
+            reportPaymentFailure('paypal', 'capture', 'capture_error', err.message || 'Capture failed');
+            showPaymentRecoveryBox('paypal');
           });
         },
-        onError: () => {
+        onError: (err) => {
           const errEl = document.getElementById('paypal-error');
           if (errEl) {
             errEl.textContent = currentLang === 'es'
@@ -4502,6 +4560,8 @@
               : 'PayPal/Venmo is temporarily unavailable — please use Card, Apple Pay, or Cash App Pay.';
             errEl.style.display = 'block';
           }
+          reportPaymentFailure('paypal', 'button_error', 'paypal_on_error', (err && err.message) || 'PayPal checkout error');
+          showPaymentRecoveryBox('paypal');
         },
       }).render('#paypal-button-container');
     }
@@ -4531,6 +4591,8 @@
     }
 
     function showConfirmed(pending = false) {
+      const helpBox = document.getElementById('wk-payment-help');
+      if (helpBox) helpBox.style.display = 'none';
       document.getElementById('wk-payment-wrap').style.display = 'none';
       document.getElementById('wk-form-wrap').style.display = 'none';
       document.getElementById('wk-confirm-wrap').style.display = 'block';
