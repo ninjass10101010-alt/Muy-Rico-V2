@@ -9647,13 +9647,17 @@ async function checkChatRateLimit(request, env) {
 async function loadChatLiveContext(env) {
   const nowIso = new Date().toISOString();
   await expireWeeklyDropHolds(env, nowIso).catch(() => {});
-  const [{ results: activeRows }, { results: printRows }] = await Promise.all([
+  const [storefrontMode, { results: activeRows }, { results: printRows }, { results: productRows }] = await Promise.all([
+    getStorefrontOrderingMode(env).catch(() => 'weekly_only'),
     env.DB.prepare(
       "SELECT * FROM weekly_drops WHERE status = 'active' ORDER BY pickup_date ASC, closes_at ASC LIMIT 4"
     ).all(),
     env.DB.prepare(
       "SELECT name, price_cents, print_category, stock_qty FROM market_items WHERE active = 1 AND department = '3d_prints' AND show_online = 1 ORDER BY display_order ASC LIMIT 24"
     ).all(),
+    env.DB.prepare(
+      "SELECT name, category, price, pack_sizes, allergens FROM products WHERE active = 1 ORDER BY display_order ASC LIMIT 25"
+    ).all().catch(() => ({ results: [] })),
   ]);
 
   const liveDrops = (
@@ -9665,7 +9669,12 @@ async function loadChatLiveContext(env) {
     )
   ).filter((d) => d && d.state !== 'closed');
 
-  return { liveDrops, activePrints: printRows || [] };
+  return {
+    storefrontMode: storefrontMode || 'weekly_only',
+    liveDrops,
+    activePrints: printRows || [],
+    regularProducts: productRows || [],
+  };
 }
 
 async function handlePublicChat(request, env) {
@@ -9687,7 +9696,7 @@ async function handlePublicChat(request, env) {
     }, 200);
   }
 
-  const { liveDrops, activePrints } = await loadChatLiveContext(env);
+  const { liveDrops, activePrints, regularProducts, storefrontMode } = await loadChatLiveContext(env);
   const flags = detectSensitiveOrHandoffIntent(turn.message);
   let reply = '';
   let modelUsed = 'fallback';
@@ -9697,6 +9706,8 @@ async function handlePublicChat(request, env) {
       const systemPrompt = buildBakerySystemPrompt({
         liveDrops,
         activePrints,
+        regularProducts,
+        storefrontMode,
         language: turn.language,
         pagePath: turn.pagePath,
       });

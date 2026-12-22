@@ -53,13 +53,49 @@ describe('chat-lib (AI concierge + @muy-rico.com support inbox)', () => {
 
   it('builds grounded system prompt with live drop & prints data while NEVER leaking pickup_address_full', () => {
     const prompt = buildBakerySystemPrompt({
-      liveDrops: [SAMPLE_LIVE_DROP],
+      liveDrops: [
+        {
+          ...SAMPLE_LIVE_DROP,
+          items: [
+            ...SAMPLE_LIVE_DROP.items,
+            {
+              id: 'it_box',
+              name_en: 'Cookie Set of 4',
+              item_type: 'cookie_box',
+              box_size: 4,
+              price_cents: 1600,
+              remaining_qty: 20,
+              max_per_order: 3,
+              flavors: [
+                { name_en: 'Chocolate Chip Coqui', description_en: 'Sea salt chocolate chip comfort' },
+              ],
+            },
+            {
+              id: 'it_cin',
+              name_en: 'Cinnamon Rolls',
+              item_type: 'packs',
+              price_cents: 1600,
+              remaining_qty: 12,
+              max_per_order: 3,
+              packs: [
+                { label_en: 'Pack of 4', price_cents: 1600 },
+                { label_en: 'Dozen (12)', price_cents: 4000 },
+              ],
+            },
+          ],
+        },
+      ],
       activePrints: [{ name: 'Coquí Frog Flexi', price_cents: 800, print_category: 'Flexis', stock_qty: 5 }],
+      regularProducts: [{ name: 'Conchas (6)', category: 'Bread', price: 11, allergens: 'Contains: wheat, milk, eggs.' }],
+      storefrontMode: 'weekly_only',
       language: 'en',
       pagePath: '/weekly',
     });
     expect(prompt).toContain('Holiday Bake Drop');
     expect(prompt).toContain('Chocolate Chip Coquis (Pack of 6): $18.00 · 10 left');
+    expect(prompt).toContain('Chocolate Chip Coqui: Sea salt chocolate chip comfort');
+    expect(prompt).toContain('Pack Options: Pack of 4: $16.00 | Dozen (12): $40.00');
+    expect(prompt).toContain('Conchas (6) [Bread]');
     expect(prompt).toContain('49423');
     expect(prompt).toContain('Coquí Frog Flexi');
     expect(prompt).not.toContain('999 SECRET HOME STREET');

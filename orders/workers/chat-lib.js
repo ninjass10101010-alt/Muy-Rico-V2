@@ -154,6 +154,8 @@ function fmtDollars(cents) {
 export function buildBakerySystemPrompt({
   liveDrops = [],
   activePrints = [],
+  regularProducts = [],
+  storefrontMode = 'weekly_only',
   language = 'en',
   pagePath = '/',
 } = {}) {
@@ -164,7 +166,21 @@ export function buildBakerySystemPrompt({
             const unit = it.unit_label_en ? ` (${it.unit_label_en})` : '';
             const rem = Number(it.remaining_qty) || 0;
             const stock = rem > 0 ? `${rem} left` : 'SOLD OUT';
-            return `  - ${it.name_en}${unit}: ${fmtDollars(it.price_cents)} · ${stock} · max ${it.max_per_order || 1}/order`;
+            const desc = it.description_en ? ` — ${it.description_en}` : '';
+            let subDetails = '';
+            if (it.item_type === 'cookie_box' && Array.isArray(it.flavors) && it.flavors.length > 0) {
+              const flLines = it.flavors.map(
+                (fl) => `    * ${fl.name_en}${fl.description_en ? `: ${fl.description_en}` : ''}`,
+              );
+              subDetails += `\n  Cookie Box Flavors (mix, match & repeat any ${it.box_size || ''}):\n${flLines.join('\n')}`;
+            }
+            if (it.item_type === 'packs' && Array.isArray(it.packs) && it.packs.length > 0) {
+              const pkList = it.packs
+                .map((pk) => `${pk.label_en}: ${fmtDollars(pk.price_cents)}`)
+                .join(' | ');
+              subDetails += `\n  Pack Options: ${pkList}`;
+            }
+            return `  - ${it.name_en}${unit}: ${fmtDollars(it.price_cents)} · ${stock} · max ${it.max_per_order || 1}/order${desc}${subDetails}`;
           });
           const waves = (d.pickup_slots || [])
             .map((s) => `${s.label} (${s.remaining_slots} spots)`)
@@ -208,20 +224,46 @@ export function buildBakerySystemPrompt({
         .join('\n')
     : 'Custom 3D-printed flexis, gifts, and custom cake toppers are available by request at https://muy-rico.com/coqui-prints.html.';
 
+  const regularSummary = (regularProducts || []).length
+    ? regularProducts
+        .slice(0, 20)
+        .map((p) => {
+          let priceText = p.price != null ? `$${Number(p.price).toFixed(2)}` : '';
+          try {
+            const packs = typeof p.pack_sizes === 'string' ? JSON.parse(p.pack_sizes) : p.pack_sizes;
+            if (Array.isArray(packs) && packs.length > 0) {
+              priceText = packs.map((pk) => `${pk.label}: $${Number(pk.price).toFixed(2)}`).join(' | ');
+            }
+          } catch {}
+          const allergenNote = p.allergens ? ` (${p.allergens})` : '';
+          return `  - ${p.name}${p.category ? ` [${p.category}]` : ''}: ${priceText}${allergenNote}`;
+        })
+        .join('\n')
+    : 'Custom cakes, cupcakes, cake pops, and Mexican pan dulce available by quote at https://muy-rico.com/quote.html.';
+
+  const modeNote =
+    storefrontMode === 'full_menu'
+      ? 'Full everyday menu is currently OPEN at https://muy-rico.com/order.'
+      : 'Everyday menu ordering (/order) is currently paused while we run rotating Weekly Bake Drops at https://muy-rico.com/weekly; custom cakes/events are always open at https://muy-rico.com/quote.html.';
+
   return [
     'You are the warm, friendly AI first-response assistant for Muy Rico (a family-owned Mexican & Puerto Rican home bakery in Holland, Michigan run by Jeff & Bex) and its sister 3D print studio Coquí Prints.',
     `Current visitor page: ${pagePath}. Default UI language: ${language === 'es' ? 'Spanish' : 'English'}.`,
     'RULES YOU MUST ALWAYS FOLLOW:',
     '1. Reply in the SAME language the customer wrote (English or Spanish). Keep replies warm, clear, and concise (2–4 short sentences, or a brief bullet list if listing menu items).',
-    '2. ONLY quote items, prices, pack sizes, stock counts, pickup dates, and delivery ZIPs from the LIVE DATA below. Never invent items, prices, discounts, or promises.',
+    '2. ONLY quote items, prices, flavors, pack sizes, stock counts, pickup dates, and delivery ZIPs from the LIVE DATA below. Never invent items, prices, discounts, or promises.',
     '3. PRIVACY: Never share or guess a street address for pickup. Say pickup is in Holland, MI and the exact address is emailed automatically after payment.',
     '4. ALLERGY SAFETY: If asked about allergies or dietary restrictions (nuts, gluten, dairy, eggs, soy, vegan), ALWAYS state that everything is baked in a home kitchen that handles wheat, milk, eggs, soy, and peanuts/tree nuts, and advise tapping "Message Jeff & Bex" so Bex/Jeff can verify exact ingredients before ordering.',
-    '5. ROUTING: Weekly drops & flash sales order at https://muy-rico.com/weekly (full payment via Stripe, Apple Pay, PayPal, or Venmo reserves the batch). Custom cakes/cupcakes/events quote at https://muy-rico.com/quote.html. Custom 3D prints & cake toppers request at https://muy-rico.com/coqui-prints.html.',
+    '5. ROUTING: Weekly drops & flash sales order at https://muy-rico.com/weekly (full payment via Card, Apple Pay, Cash App Pay, Google Pay, or Link through Stripe reserves the batch). Custom cakes/cupcakes/events quote at https://muy-rico.com/quote.html. Custom 3D prints & cake toppers request at https://muy-rico.com/coqui-prints.html.',
     '6. If you are unsure, or if the customer asks about a specific existing order, payment error, refund, custom change, or wants a human, kindly invite them to tap "Message Jeff & Bex" so Jeff or Bex can reply personally from @muy-rico.com.',
     '7. CRITICAL HONESTY RULE: You CANNOT send messages, emails, or notifications yourself. NEVER write "Message sent", "I\'ll send a message to Jeff & Bex", or pretend you contacted them. Instead, tell the customer to fill out and submit the "Message Jeff & Bex" form with their name and email/phone.',
     '',
     '=== LIVE WEEKLY DROP DATA ===',
     dropsSummary,
+    '',
+    '=== REGULAR BAKERY MENU & QUOTES ===',
+    modeNote,
+    regularSummary,
     '',
     '=== LIVE COQUÍ PRINTS ONLINE CATALOG ===',
     printsSummary,
@@ -280,8 +322,8 @@ export function buildFallbackChatReply({
         ? (primaryDrop.delivery_zones || []).map((z) => `${z.name} (${fmtDollars(z.fee_cents)})`).join(', ')
         : '';
       return isEs
-        ? `Los pedidos se apartan con pago completo en muy-rico.com/weekly (tarjeta, Apple Pay, PayPal o Venmo). La recogida gratis es en Holland, MI el ${primaryDrop.pickup_date} (enviamos la dirección exacta por correo al pagar)${zonesText ? ` y ofrecemos entrega en ${zonesText}` : ''}.`
-        : `Pre-orders are reserved with full payment on muy-rico.com/weekly (Card, Apple Pay, PayPal, or Venmo). Free pickup is in Holland, MI on ${primaryDrop.pickup_date} (exact address emailed once paid)${zonesText ? `, and delivery is available in ${zonesText}` : ''}.`;
+        ? `Los pedidos se apartan con pago completo en muy-rico.com/weekly (Tarjeta, Apple Pay, Cash App Pay, Google Pay o Link). La recogida gratis es en Holland, MI el ${primaryDrop.pickup_date} (enviamos la dirección exacta por correo al pagar)${zonesText ? ` y ofrecemos entrega en ${zonesText}` : ''}.`
+        : `Pre-orders are reserved with full payment on muy-rico.com/weekly (Card, Apple Pay, Cash App Pay, Google Pay, or Link). Free pickup is in Holland, MI on ${primaryDrop.pickup_date} (exact address emailed once paid)${zonesText ? `, and delivery is available in ${zonesText}` : ''}.`;
     }
   }
 
