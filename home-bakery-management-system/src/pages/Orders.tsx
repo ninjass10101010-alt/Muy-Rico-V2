@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, Copy, Tag, Trash2, Wallet } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, Copy, RotateCcw, Tag, Trash2, Wallet } from "lucide-react";
 import { useStore } from "../context/StoreContext";
 import Badge from "../components/ui/Badge";
 import ProductIcon from "../components/ProductIcon";
 import Modal from "../components/ui/Modal";
 import EditOrderModal from "../components/EditOrderModal";
 import { formatCurrency, formatDate, formatDateTime, PAYMENT_METHOD_LABELS, ONLINE_ONLY, formatPaymentSubMethod, dueTier, urgencyRank, DUE_TIER_LABELS } from "../utils/format";
-import { createOrderPayLinkApi, fetchOrders, generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents } from "../utils/api";
-import type { ApiOrderEvent } from "../utils/api";
+import { createOrderPayLinkApi, fetchOrders, generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents, refundOrderApi } from "../utils/api";
+import type { ApiOrderEvent, ApiOrderRefund } from "../utils/api";
 import type { Order, OrderSource, OrderStatus, PaymentMethod } from "../types";
 import type { Page } from "../App";
 
@@ -71,6 +71,17 @@ export default function Orders({
   const [relinkOrderId, setRelinkOrderId] = useState<string | null>(null);
   const [relinkSearch, setRelinkSearch] = useState("");
   const [orderEvents, setOrderEvents] = useState<ApiOrderEvent[]>([]);
+  const [orderRefunds, setOrderRefunds] = useState<ApiOrderRefund[]>([]);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundMode, setRefundMode] = useState<"full" | "partial">("full");
+  const [refundAmountDraft, setRefundAmountDraft] = useState("");
+  const [refundReason, setRefundReason] = useState("requested_by_customer");
+  const [refundNote, setRefundNote] = useState("");
+  const [refundCancelOrder, setRefundCancelOrder] = useState(true);
+  const [refundSendEmail, setRefundSendEmail] = useState(true);
+  const [refundBusy, setRefundBusy] = useState(false);
+  const [refundError, setRefundError] = useState("");
+  const [refundMsg, setRefundMsg] = useState("");
   const [stmtBusy, setStmtBusy] = useState(false);
   const [stmtMsg, setStmtMsg] = useState("");
   const [stmtEmailDraft, setStmtEmailDraft] = useState("");
@@ -88,6 +99,7 @@ export default function Orders({
     const today = new Date().toISOString().slice(0, 10);
     return orders.filter((o) => {
       if (o.status === "cancelled") return false;
+      if (o.paymentStatus === "paid") return false;
       if (!o.dueDate || o.dueDate >= today) return false;
       if (!o.email) return false;
       const paid = paidCentsForOrder(payments, o.id) / 100;
@@ -396,7 +408,7 @@ export default function Orders({
                   tier === "tomorrow" ? "#fad9d4" :
                   "transparent";
                 return (
-                <tr key={o.id} className="cursor-pointer hover:bg-sand-50" style={{ borderLeft: `3px solid ${borderColor}` }} onClick={() => { setSelected(o); setLabelGenResult(null); setDueEdit(null); setDueError(null); setMarkPayError(""); setStmtMsg(""); setStmtEmailDraft(""); setOrderEvents([]); eventsFetchId.current = Number(o.id); fetchOrder(Number(o.id)).then((r) => { if (eventsFetchId.current !== Number(o.id)) return; setOrderEvents(r.events); }).catch(() => {}); }}>
+                <tr key={o.id} className="cursor-pointer hover:bg-sand-50" style={{ borderLeft: `3px solid ${borderColor}` }} onClick={() => { setSelected(o); setLabelGenResult(null); setDueEdit(null); setDueError(null); setMarkPayError(""); setStmtMsg(""); setStmtEmailDraft(""); setRefundOpen(false); setRefundError(""); setRefundMsg(""); setOrderEvents([]); setOrderRefunds([]); eventsFetchId.current = Number(o.id); fetchOrder(Number(o.id)).then((r) => { if (eventsFetchId.current !== Number(o.id)) return; setOrderEvents(r.events); setOrderRefunds(r.refunds || []); }).catch(() => {}); }}>
                   <td className="px-4 py-3 font-medium text-cocoa">{o.orderNumber}</td>
                   <td className="px-4 py-3 text-cocoa-muted">
                     {o.customerName}
@@ -637,10 +649,38 @@ export default function Orders({
               </div>
             )}
             {/* Payment panel */}
+            {(() => {
+              const ordPays = payments.filter((p) => p.orderId === selected.id && p.active);
+              const grossFromRows = ordPays
+                .filter((p) => p.amount > 0)
+                .reduce((s, p) => s + Math.round(p.amount * 100), 0);
+              const negFromRows = ordPays
+                .filter((p) => p.amount < 0)
+                .reduce((s, p) => s + Math.round(Math.abs(p.amount) * 100), 0);
+              const refundTableCents = orderRefunds.reduce((s, r) => s + (Number(r.amount_cents) || 0), 0);
+              const refundedCents = Math.max(refundTableCents, negFromRows);
+              const grossCents = grossFromRows > 0
+                ? grossFromRows
+                : (selected.paymentStatus === "paid" ? Math.round(selected.total * 100) : 0);
+              const refundableCents = Math.max(0, grossCents - refundedCents);
+              const isOnlineMethod = selected.paymentMethod === "stripe" || selected.paymentMethod === "paypal";
+              const canRefund = isOnlineMethod && refundableCents > 0 && (selected.paymentStatus === "paid" || selected.paymentStatus === "partial");
+              const parsedPartialCents = Math.round(parseFloat(refundAmountDraft || "0") * 100);
+              const effectiveRefundCents = refundMode === "full" ? refundableCents : parsedPartialCents;
+              const refundButtonValid = Number.isFinite(effectiveRefundCents) && effectiveRefundCents > 0 && effectiveRefundCents <= refundableCents;
+
+              return (
             <div className="rounded-xl border border-sand-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase text-cocoa-muted/60">Payment</span>
-                <Badge tone={selected.paymentStatus}>{selected.paymentStatus}</Badge>
+                <div className="flex items-center gap-2">
+                  {refundedCents > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                      Refunded {formatCurrency(refundedCents / 100)}
+                    </span>
+                  )}
+                  <Badge tone={selected.paymentStatus}>{selected.paymentStatus}</Badge>
+                </div>
               </div>
               {selected.paymentStatus === "paid" ? (
                 <div className="space-y-2">
@@ -651,7 +691,29 @@ export default function Orders({
                         <span className="ml-1 text-cocoa-muted/60">({formatPaymentSubMethod(selected.paymentSubMethod)})</span>
                       )}
                     </span>
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
+                      {canRefund && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !refundOpen;
+                            setRefundOpen(next);
+                            setRefundError("");
+                            setRefundMsg("");
+                            if (next) {
+                              setRefundMode("full");
+                              setRefundAmountDraft((refundableCents / 100).toFixed(2));
+                              setRefundReason("requested_by_customer");
+                              setRefundNote("");
+                              setRefundCancelOrder(true);
+                              setRefundSendEmail(Boolean(selected.email));
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-hibiscus hover:underline"
+                        >
+                          <RotateCcw size={12} /> Refund Payment
+                        </button>
+                      )}
                       <button
                         onClick={() => { setEditPayFor(selected); setEditPayMethod(selected.paymentMethod || "cash"); setEditPaySub(selected.paymentSubMethod || ""); }}
                         className="text-xs font-semibold text-coral hover:underline"
@@ -671,6 +733,160 @@ export default function Orders({
                       </button>
                     </div>
                   </div>
+                  {canRefund && refundOpen && (
+                    <div className="mt-2 rounded-xl border border-hibiscus/25 bg-hibiscus/5 p-3 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-hibiscus">
+                          Refund via {selected.paymentMethod === "paypal" ? "PayPal" : "Stripe"} (up to {formatCurrency(refundableCents / 100)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRefundOpen(false)}
+                          className="text-cocoa-muted hover:text-cocoa"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="flex gap-3">
+                        <label className="inline-flex items-center gap-1.5 font-medium text-cocoa">
+                          <input
+                            type="radio"
+                            name={`refmode-${selected.id}`}
+                            checked={refundMode === "full"}
+                            onChange={() => {
+                              setRefundMode("full");
+                              setRefundAmountDraft((refundableCents / 100).toFixed(2));
+                              setRefundCancelOrder(true);
+                            }}
+                          />
+                          Full ({formatCurrency(refundableCents / 100)})
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 font-medium text-cocoa">
+                          <input
+                            type="radio"
+                            name={`refmode-${selected.id}`}
+                            checked={refundMode === "partial"}
+                            onChange={() => {
+                              setRefundMode("partial");
+                              setRefundCancelOrder(false);
+                            }}
+                          />
+                          Partial
+                        </label>
+                      </div>
+                      {refundMode === "partial" && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-cocoa-muted font-semibold">$</span>
+                          <input
+                            type="number"
+                            min="0.01"
+                            max={(refundableCents / 100).toFixed(2)}
+                            step="0.01"
+                            value={refundAmountDraft}
+                            onChange={(e) => setRefundAmountDraft(e.target.value)}
+                            className="w-28 rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-hibiscus"
+                            placeholder="0.00"
+                          />
+                          <span className="text-cocoa-muted">max {formatCurrency(refundableCents / 100)}</span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <select
+                          value={refundReason}
+                          onChange={(e) => setRefundReason(e.target.value)}
+                          className="rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-hibiscus"
+                        >
+                          <option value="requested_by_customer">Customer requested</option>
+                          <option value="bakery_issue">Bakery / order issue</option>
+                          <option value="duplicate">Duplicate charge</option>
+                          <option value="fraudulent">Fraudulent</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={refundNote}
+                          onChange={(e) => setRefundNote(e.target.value)}
+                          placeholder="Optional note (internal / PayPal)"
+                          className="rounded-lg border border-sand-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-hibiscus"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-2 text-cocoa">
+                          <input
+                            type="checkbox"
+                            checked={refundCancelOrder}
+                            onChange={(e) => setRefundCancelOrder(e.target.checked)}
+                          />
+                          <span>Cancel order &amp; release weekly drop stock</span>
+                        </label>
+                        {selected.email && (
+                          <label className="flex items-center gap-2 text-cocoa">
+                            <input
+                              type="checkbox"
+                              checked={refundSendEmail}
+                              onChange={(e) => setRefundSendEmail(e.target.checked)}
+                            />
+                            <span>Email refund confirmation to {selected.email}</span>
+                          </label>
+                        )}
+                      </div>
+                      {refundError && (
+                        <div className="rounded-lg bg-hibiscus/10 px-2.5 py-1.5 text-xs font-medium text-hibiscus">
+                          {refundError}
+                        </div>
+                      )}
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={refundBusy || !refundButtonValid}
+                          onClick={async () => {
+                            if (refundBusy || !refundButtonValid) return;
+                            const labelAmt = formatCurrency(effectiveRefundCents / 100);
+                            const confirmMsg = `Issue a ${refundMode === "full" ? "FULL" : "PARTIAL"} refund of ${labelAmt} to ${selected.customerName} (${selected.orderNumber}) via ${selected.paymentMethod === "paypal" ? "PayPal" : "Stripe"}?${refundCancelOrder ? "\n\nThis will also cancel the order and release stock." : ""}`;
+                            if (!window.confirm(confirmMsg)) return;
+                            setRefundBusy(true);
+                            setRefundError("");
+                            setRefundMsg("");
+                            try {
+                              const res = await refundOrderApi(Number(selected.id), {
+                                amount_cents: effectiveRefundCents,
+                                reason: refundReason,
+                                note: refundNote,
+                                cancel_order: refundCancelOrder,
+                                send_email: refundSendEmail,
+                              });
+                              setRefundMsg(
+                                `Refunded ${formatCurrency(res.refund.amount_cents / 100)} (${res.refund.provider_refund_id})${res.refund.cancelled_order ? " · Order cancelled" : ""}`
+                              );
+                              setRefundOpen(false);
+                              await Promise.all([refreshOrders(), refreshPayments()]);
+                              const fresh = await fetchOrder(Number(selected.id));
+                              if (eventsFetchId.current === Number(selected.id)) {
+                                setOrderEvents(fresh.events);
+                                setOrderRefunds(fresh.refunds || []);
+                              }
+                              setSelected((prev) =>
+                                prev && prev.id === selected.id
+                                  ? {
+                                      ...prev,
+                                      paymentStatus: res.refund.is_full_refund ? "unpaid" : prev.paymentStatus,
+                                      status: res.refund.cancelled_order ? "cancelled" : prev.status,
+                                    }
+                                  : prev
+                              );
+                            } catch (err: any) {
+                              setRefundError(err?.message || "Could not issue refund.");
+                            } finally {
+                              setRefundBusy(false);
+                            }
+                          }}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-hibiscus py-2 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-50"
+                        >
+                          <RotateCcw size={13} />
+                          {refundBusy ? "Issuing Refund…" : `Issue Refund (${refundButtonValid ? formatCurrency(effectiveRefundCents / 100) : "$0.00"})`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : selected.paymentStatus === "partial" ? (
                 <div className="space-y-2">
@@ -981,21 +1197,51 @@ export default function Orders({
               {markPayError && (
                 <p className="rounded-xl bg-hibiscus-light/10 p-3 text-sm text-hibiscus">{markPayError}</p>
               )}
+              {refundMsg && (
+                <div className="rounded-lg bg-mid-green-light/15 px-3 py-2 text-xs font-medium text-mid-green">
+                  {refundMsg}
+                </div>
+              )}
+              {orderRefunds.length > 0 && (
+                <div className="space-y-1.5 border-t border-sand-100 pt-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-cocoa-muted">
+                    Refund History
+                  </div>
+                  {orderRefunds.map((rf) => (
+                    <div key={rf.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sand-50 px-2.5 py-1.5 text-xs">
+                      <div>
+                        <span className="font-bold text-hibiscus">-{formatCurrency(rf.amount_cents / 100)}</span>
+                        <span className="ml-1.5 text-cocoa-muted">via {rf.provider}</span>
+                        {rf.reason && <span className="ml-1.5 text-cocoa-muted">· {rf.reason.replace(/_/g, " ")}</span>}
+                        <span className="ml-1.5 font-mono text-[10px] text-cocoa-muted/80">{rf.provider_refund_id}</span>
+                      </div>
+                      <span className="text-[10px] text-cocoa-muted">
+                        {formatDateTime(rf.created_at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {/* Payment history */}
               {payments.filter((p) => p.orderId === selected.id).length > 0 && (
                 <div className="border-t border-sand-100 pt-2">
                   <p className="mb-1 text-[10px] font-semibold uppercase text-cocoa-muted/50">Payment history</p>
                   {payments
                     .filter((p) => p.orderId === selected.id)
-                    .map((p) => (
-                      <div key={p.id} className="flex justify-between text-xs text-cocoa-muted">
-                        <span>{PAYMENT_METHOD_LABELS[p.method] || p.method}{p.methodDetails ? ` (${p.methodDetails})` : ""}</span>
-                        <span>{formatCurrency(p.amount)} &middot; {formatDate(p.date)}</span>
-                      </div>
-                    ))}
+                    .map((p) => {
+                      const sub = formatPaymentSubMethod(p.methodDetails) || p.methodDetails || "";
+                      return (
+                        <div key={p.id} className="flex justify-between text-xs text-cocoa-muted">
+                          <span>{PAYMENT_METHOD_LABELS[p.method] || p.method}{sub ? ` (${sub})` : ""}</span>
+                          <span>{formatCurrency(p.amount)} &middot; {formatDate(p.date)}</span>
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </div>
+            );
+            })()}
             <div className="border-t border-sand-200 pt-3">
               <p className="mb-2 text-xs font-semibold uppercase text-cocoa-muted/60">Receipts</p>
               {receipts.filter((r) => r.orderId === selected.id).length === 0 ? (

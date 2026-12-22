@@ -102,6 +102,9 @@ export default {
       if (path === "/health/payments" && request.method === "GET") {
         return await handlePaymentHealth(request, env);
       }
+      if (path === "/refund" && request.method === "POST") {
+        return await handleOrderRefund(request, env);
+      }
     } catch (err) {
       console.error("checkout worker error:", err);
       return json({ error: String(err && err.message || err) }, 500);
@@ -244,7 +247,10 @@ async function handleStripeWebhook(request, env) {
     const settledCents = obj.amount_total != null ? obj.amount_total
       : obj.amount_received != null ? obj.amount_received
       : obj.amount;
-    const ok = await markOrderPaidViaApi(orderId, "stripe", env, subMethod, settledCents);
+    const stripeRef = event.type === "checkout.session.completed"
+      ? ((typeof obj.payment_intent === "string" && obj.payment_intent) || obj.id || null)
+      : (obj.id || null);
+    const ok = await markOrderPaidViaApi(orderId, "stripe", env, subMethod, settledCents, stripeRef);
     if (!ok) return json({ error: "mark-paid failed" }, 500);
   } else if (event.type === "payment_intent.payment_failed") {
     const obj = event.data && event.data.object ? event.data.object : {};
@@ -314,12 +320,12 @@ async function hmacSha256(secret, payload) {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function markOrderPaidViaApi(orderId, method, env, subMethod = null, amountCents = null) {
+async function markOrderPaidViaApi(orderId, method, env, subMethod = null, amountCents = null, ref = null) {
   try {
     const res = await ordersApiFetch(env, "/api/orders/" + encodeURIComponent(orderId) + "/mark-paid", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ method, sub_method: subMethod, amount_cents: amountCents }),
+      body: JSON.stringify({ method, sub_method: subMethod, amount_cents: amountCents, ref }),
     });
     if (res.status === 404) {
       console.error("mark-paid 404 for order", orderId);
@@ -543,7 +549,8 @@ async function handlePayPalWebhook(request, env) {
     }
     const subMethod = await extractPayPalWebhookSubMethod(event, env);
     const orderAmountCents = Math.round(parseFloat(resource.amount?.value || "0") * 100);
-    const ok = await markOrderPaidViaApi(orderId, "paypal", env, subMethod, orderAmountCents);
+    const ppWebhookRef = resource.id || null;
+    const ok = await markOrderPaidViaApi(orderId, "paypal", env, subMethod, orderAmountCents, ppWebhookRef);
     if (!ok) return json({ error: "mark-paid failed" }, 500);
   } else {
     console.log("paypal event ignored:", event.event_type);
@@ -696,7 +703,8 @@ async function handlePayPalCapture(request, env) {
   }
 
   const subMethod = extractPayPalSubMethod(captureData);
-  const ok = await markOrderPaidViaApi(orderId, "paypal", env, subMethod, ppCents);
+  const ppCaptureRef = captureData.purchase_units?.[0]?.payments?.captures?.[0]?.id || paypalOrderId;
+  const ok = await markOrderPaidViaApi(orderId, "paypal", env, subMethod, ppCents, ppCaptureRef);
   if (!ok) return json({ error: "mark-paid failed" }, 500);
 
   return json({ ok: true });
@@ -1499,6 +1507,145 @@ async function handlePaymentHealth(request, env) {
       status: paypalEnabled ? (paypalAuthOk ? "active" : "error") : "paused",
       auth_ok: paypalAuthOk,
     },
+  });
+}
+
+async function handleOrderRefund(request, env) {
+  if (!hasValidCheckoutSecret(request, env)) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+
+  const orderId = body.orderId;
+  const provider = String(body.provider || "").toLowerCase();
+  const chargeRef = typeof body.chargeRef === "string" && body.chargeRef.trim() ? body.chargeRef.trim() : null;
+  const amountCents = Math.round(Number(body.amountCents));
+  const rawReason = String(body.reason || "requested_by_customer").trim();
+  const note = String(body.note || "").trim().slice(0, 200);
+  const idempotencyKey = typeof body.idempotencyKey === "string" && body.idempotencyKey.trim()
+    ? body.idempotencyKey.trim().slice(0, 120)
+    : `refund-${orderId}-${amountCents}-${Date.now()}`;
+
+  if (!orderId) return json({ error: "orderId required" }, 400);
+  if (provider !== "stripe" && provider !== "paypal") {
+    return json({ error: "Unsupported refund provider" }, 400);
+  }
+  if (!Number.isFinite(amountCents) || amountCents <= 0) {
+    return json({ error: "amountCents must be a positive integer" }, 400);
+  }
+
+  if (provider === "stripe") {
+    if (!env.STRIPE_SECRET_KEY) return json({ error: "STRIPE_SECRET_KEY not configured" }, 500);
+    const key = env.STRIPE_SECRET_KEY;
+    let target = null;
+
+    if (chargeRef && chargeRef.startsWith("pi_")) {
+      target = { payment_intent: chargeRef };
+    } else if (chargeRef && chargeRef.startsWith("ch_")) {
+      target = { charge: chargeRef };
+    } else if (chargeRef && chargeRef.startsWith("cs_")) {
+      const csRes = await stripeFormRequest(key, `/v1/checkout/sessions/${encodeURIComponent(chargeRef)}`);
+      const piId = typeof csRes.data?.payment_intent === "string" ? csRes.data.payment_intent : null;
+      if (!csRes.ok || !piId) {
+        return json({ error: "Could not resolve Stripe PaymentIntent from checkout session" }, 404);
+      }
+      target = { payment_intent: piId };
+    } else {
+      // Legacy Stripe orders (e.g. #99, #102) without stored payments.ref:
+      // look up by metadata['order_id'] via Stripe Search, falling back to recent list.
+      const q = `metadata['order_id']:'${String(orderId).replace(/'/g, "")}'`;
+      let match = null;
+      const searchRes = await stripeFormRequest(key, `/v1/payment_intents/search?query=${encodeURIComponent(q)}&limit=10`);
+      if (searchRes.ok && Array.isArray(searchRes.data?.data)) {
+        match = searchRes.data.data.find((pi) => pi.status === "succeeded" && Number(pi.amount_received) > 0) || null;
+      }
+      if (!match) {
+        const listRes = await stripeFormRequest(key, `/v1/payment_intents?limit=50`);
+        if (listRes.ok && Array.isArray(listRes.data?.data)) {
+          match = listRes.data.data.find(
+            (pi) => String(pi.metadata?.order_id || "") === String(orderId) &&
+              pi.status === "succeeded" &&
+              Number(pi.amount_received) > 0
+          ) || null;
+        }
+      }
+      if (!match) {
+        return json({ error: "No matching succeeded Stripe payment found for this order" }, 404);
+      }
+      target = { payment_intent: match.id };
+    }
+
+    const allowedReasons = ["requested_by_customer", "duplicate", "fraudulent"];
+    const stripeReason = allowedReasons.includes(rawReason) ? rawReason : "requested_by_customer";
+    const params = new URLSearchParams();
+    if (target.payment_intent) params.append("payment_intent", target.payment_intent);
+    else if (target.charge) params.append("charge", target.charge);
+    params.append("amount", String(amountCents));
+    params.append("reason", stripeReason);
+    params.append("metadata[order_id]", String(orderId));
+    if (note) params.append("metadata[note]", note);
+
+    const res = await fetch("https://api.stripe.com/v1/refunds", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: params,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      return json({ error: data?.error?.message || "Stripe refund failed" }, res.status || 400);
+    }
+    return json({
+      ok: true,
+      provider: "stripe",
+      refundId: data.id,
+      chargeRef: data.payment_intent || data.charge || target.payment_intent || target.charge || chargeRef || null,
+      amountCents: Number(data.amount) || amountCents,
+      status: data.status || "succeeded",
+    });
+  }
+
+  // PayPal capture refund
+  if (!chargeRef) {
+    return json({
+      error: "PayPal capture reference is missing for this legacy order — please refund it directly in PayPal Activity.",
+    }, 400);
+  }
+  const auth = await paypalAuth(env);
+  if (!auth) return json({ error: "PayPal authentication failed" }, 500);
+  const ppRes = await fetch(
+    env.PAYPAL_API_BASE + "/v2/payments/captures/" + encodeURIComponent(chargeRef) + "/refund",
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + auth,
+        "Content-Type": "application/json",
+        "PayPal-Request-Id": idempotencyKey,
+      },
+      body: JSON.stringify({
+        amount: { value: (amountCents / 100).toFixed(2), currency_code: "USD" },
+        note_to_payer: (note || "Muy Rico Bakery refund").slice(0, 250),
+      }),
+    }
+  );
+  const ppData = await ppRes.json().catch(() => ({}));
+  if (!ppRes.ok) {
+    return json(
+      { error: ppData?.details?.[0]?.description || ppData?.message || "PayPal refund failed" },
+      ppRes.status || 400
+    );
+  }
+  return json({
+    ok: true,
+    provider: "paypal",
+    refundId: ppData.id,
+    chargeRef,
+    amountCents,
+    status: String(ppData.status || "COMPLETED").toLowerCase(),
   });
 }
 

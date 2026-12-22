@@ -65,6 +65,12 @@ export function formatPaymentSubMethod(details: string | null | undefined): stri
   const type = parsed.type || "";
   if (type === "paypal_wallet") return "PayPal Wallet";
   if (type === "link") return "Link";
+  if (type === "refund") {
+    const rsn = typeof (parsed as { reason?: string }).reason === "string"
+      ? (parsed as { reason?: string }).reason!.replace(/_/g, " ")
+      : "";
+    return rsn ? `Refund · ${rsn}` : "Refund";
+  }
   if (type === "card") {
     const brand = (parsed.brand || "").toLowerCase();
     const funding = (parsed.funding || "").toLowerCase();

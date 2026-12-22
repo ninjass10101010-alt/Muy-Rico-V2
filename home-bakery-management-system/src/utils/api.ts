@@ -218,8 +218,52 @@ export interface ApiOrderEvent {
   event: string;
 }
 
-export async function fetchOrder(id: number): Promise<{ order: ApiOrder; events: ApiOrderEvent[] }> {
+export interface ApiOrderRefund {
+  id: string;
+  order_id: number;
+  provider: string;
+  provider_refund_id: string;
+  provider_charge_ref?: string | null;
+  amount_cents: number;
+  reason?: string | null;
+  note?: string | null;
+  cancelled_order: number | boolean;
+  actor?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export async function fetchOrder(id: number): Promise<{ order: ApiOrder; events: ApiOrderEvent[]; refunds?: ApiOrderRefund[] }> {
   return apiFetch(`/api/orders/${id}`);
+}
+
+export async function refundOrderApi(
+  orderId: number,
+  payload: {
+    amount_cents?: number;
+    reason?: string;
+    note?: string;
+    cancel_order?: boolean;
+    send_email?: boolean;
+  }
+): Promise<{
+  ok: boolean;
+  refund: {
+    id: string;
+    order_id: number;
+    provider: string;
+    provider_refund_id: string;
+    amount_cents: number;
+    is_full_refund: boolean;
+    cancelled_order: boolean;
+    status: string;
+  };
+  remaining_refundable_cents: number;
+}> {
+  return apiFetch(`/api/orders/${orderId}/refund`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function cancelOrder(id: number): Promise<{ ok: boolean }> {

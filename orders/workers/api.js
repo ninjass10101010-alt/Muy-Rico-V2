@@ -646,6 +646,8 @@ export default {
       if (path === '/api/payments/health' && method === 'GET') return await handleAdminPaymentHealth(env);
       const payLinkMatch = path.match(/^\/api\/orders\/(\d+)\/pay-link$/);
       if (payLinkMatch && method === 'POST') return await handleAdminCreateOrderPayLink(Number(payLinkMatch[1]), env);
+      const refundMatch = path.match(/^\/api\/orders\/(\d+)\/refund$/);
+      if (refundMatch && method === 'POST') return await handleAdminRefundOrder(Number(refundMatch[1]), request, env, ctx, actorName);
       if (path === '/api/weekly-drops/current/order' && method === 'POST') return await createWeeklyDropOrder(request, env, actorName);
       if (path === '/api/weekly-drops/notify' && method === 'POST') return await subscribeWeeklyDrop(request, env);
       if (path === '/api/weekly-drops/track' && method === 'POST') return await trackWeeklyDropEvent(request, env);
@@ -1301,7 +1303,14 @@ async function getOrder(id, env, actor) {
   const { results: events } = await env.DB.prepare(
     'SELECT * FROM order_events WHERE order_id = ? ORDER BY created_at ASC'
   ).bind(id).all();
-  return json({ order, events }, 200);
+  let refunds = [];
+  try {
+    const r = await env.DB.prepare(
+      'SELECT * FROM order_refunds WHERE order_id = ? ORDER BY created_at DESC'
+    ).bind(id).all();
+    refunds = r?.results || [];
+  } catch { /* table may not exist in older unit-test mocks */ }
+  return json({ order, events, refunds }, 200);
 }
 
 async function updateOrder(id, request, env, ctx, actor) {
@@ -1527,6 +1536,7 @@ async function markOrderPaid(id, request, env, ctx) {
   }
   const subMethod = body.sub_method || null;
   const amountCents = body.amount_cents != null ? Number(body.amount_cents) : null;
+  const ref = typeof body.ref === 'string' && body.ref.trim() ? body.ref.trim().slice(0, 200) : null;
 
   const order = await env.DB.prepare(
     "SELECT o.*, COALESCE(NULLIF(TRIM(o.email), ''), NULLIF(TRIM(c.email), '')) AS email " +
@@ -1567,9 +1577,9 @@ async function markOrderPaid(id, request, env, ctx) {
     const customerName = order.customer_name || '';
     const amount = (Number(order.total_cents) || 0) / 100;
     await env.DB.prepare(`
-      INSERT INTO payments (id, order_id, customer_name, amount, method, method_details, date, created_at, active)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 1)
-    `).bind(payId, id, customerName, amount, method, subMethod).run();
+      INSERT INTO payments (id, order_id, order_number, customer_name, amount, method, method_details, ref, date, created_at, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 1)
+    `).bind(payId, id, `MR-${id}`, customerName, amount, method, subMethod, ref).run();
 
     // Transition from awaiting_payment to pending on first payment
     const wasAwaiting = order.status === 'awaiting_payment';
@@ -7004,6 +7014,221 @@ async function handleAdminPaymentHealth(env) {
     checkout: checkoutHealth,
     stuck_orders_count: stuckCount,
     recent_alerts: recentAlerts,
+  }, 200);
+}
+
+// ─── Order Refunds (Stripe & PayPal, Full & Partial) ────────────────────────
+
+async function sendCustomerRefundEmail(env, order, { refundCents, isFullRefund, provider, refundId, reason }) {
+  if (!order?.email || !env?.RESEND_API_KEY) return;
+  const isEn = order.language === 'en';
+  const amountStr = '$' + (refundCents / 100).toFixed(2);
+  const providerLabel = provider === 'paypal' ? 'PayPal / Venmo' : 'Card / Apple Pay (Stripe)';
+  const reasonLabel = reason ? String(reason).replace(/_/g, ' ') : '';
+  const subject = isEn
+    ? `Refund issued for Muy Rico Order #${order.id} (${amountStr})`
+    : `Reembolso emitido para Pedido Muy Rico #${order.id} (${amountStr})`;
+  const html = `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 520px; padding: 20px; border: 1px solid #e4d5bc; border-radius: 14px; background: #fffdf7; color: #243b30;">
+  <h2 style="margin: 0 0 8px; color: #1e4636;">${isEn ? 'Refund Issued' : 'Reembolso Emitido'}</h2>
+  <p style="margin: 0 0 12px; font-size: 14px;">${isEn
+    ? `Hi ${escapeHtml(order.customer_name || '')}, we have issued a ${isFullRefund ? 'full' : 'partial'} refund for your Order #${order.id}.`
+    : `Hola ${escapeHtml(order.customer_name || '')}, hemos emitido un reembolso ${isFullRefund ? 'completo' : 'parcial'} para tu Pedido #${order.id}.`}</p>
+  <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+    <tr><td style="padding: 6px 0; color: #5a7066; width: 120px;"><strong>${isEn ? 'Amount' : 'Monto'}</strong></td><td style="padding: 6px 0;"><strong>${escapeHtml(amountStr)}</strong></td></tr>
+    <tr><td style="padding: 6px 0; color: #5a7066;"><strong>${isEn ? 'Method' : 'Método'}</strong></td><td style="padding: 6px 0;">${escapeHtml(providerLabel)}</td></tr>
+    <tr><td style="padding: 6px 0; color: #5a7066;"><strong>${isEn ? 'Refund ID' : 'ID Reembolso'}</strong></td><td style="padding: 6px 0; font-family: monospace; font-size: 12px;">${escapeHtml(refundId)}</td></tr>
+    ${reasonLabel ? `<tr><td style="padding: 6px 0; color: #5a7066;"><strong>${isEn ? 'Reason' : 'Motivo'}</strong></td><td style="padding: 6px 0;">${escapeHtml(reasonLabel)}</td></tr>` : ''}
+  </table>
+  <p style="margin: 14px 0 0; font-size: 13px; color: #5a7066;">${isEn
+    ? 'Refunds typically appear on your statement within 5–10 business days depending on your bank. Questions? Call or text (616) 218-3582.'
+    : 'Los reembolsos suelen reflejarse en 5–10 días hábiles según tu banco. ¿Preguntas? Llámanos o envíanos texto al (616) 218-3582.'}</p>
+</div>`;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + env.RESEND_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: env.EMAIL_FROM || 'orders@muy-rico.com',
+        to: [order.email],
+        subject,
+        html,
+      }),
+    });
+    if (!res.ok) console.error('Refund email failed:', res.status, await res.text().catch(() => ''));
+  } catch (err) {
+    console.error('Refund email error:', err);
+  }
+}
+
+async function handleAdminRefundOrder(id, request, env, ctx, actor) {
+  let body;
+  try { body = await request.json(); } catch { body = {}; }
+
+  const order = await env.DB.prepare(
+    "SELECT o.*, COALESCE(NULLIF(TRIM(o.email), ''), NULLIF(TRIM(c.email), '')) AS email " +
+    "FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?"
+  ).bind(id).first();
+  if (!order) return json({ error: 'Order not found' }, 404);
+
+  const payments = await loadActivePayments(env, id);
+  let existingRefunds = [];
+  try {
+    const r = await env.DB.prepare('SELECT * FROM order_refunds WHERE order_id = ?').bind(id).all();
+    existingRefunds = r?.results || [];
+  } catch { existingRefunds = []; }
+
+  const positiveRows = (payments || []).filter((p) => Number(p.amount) > 0);
+  const negativeCents = (payments || [])
+    .filter((p) => Number(p.amount) < 0)
+    .reduce((sum, p) => sum + Math.round(Math.abs(Number(p.amount)) * 100), 0);
+
+  const grossFromRows = positiveRows.reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0);
+  const grossCollectedCents = grossFromRows > 0
+    ? grossFromRows
+    : (order.payment_status === 'paid' ? Math.max(0, Number(order.total_cents) || 0) : 0);
+
+  const refundTableCents = existingRefunds.reduce((sum, r) => sum + (Number(r.amount_cents) || 0), 0);
+  const alreadyRefundedCents = Math.max(refundTableCents, negativeCents);
+  const refundableCents = Math.max(0, grossCollectedCents - alreadyRefundedCents);
+
+  if (refundableCents <= 0) {
+    return json({ error: 'Nothing remaining to refund on this order' }, 409);
+  }
+
+  const refundCents = body.amount_cents == null
+    ? refundableCents
+    : Math.round(Number(body.amount_cents));
+  if (!Number.isFinite(refundCents) || refundCents <= 0) {
+    return json({ error: 'Refund amount must be greater than $0.00' }, 400);
+  }
+  if (refundCents > refundableCents) {
+    return json({
+      error: `Refund amount exceeds remaining refundable balance ($${(refundableCents / 100).toFixed(2)})`,
+    }, 400);
+  }
+
+  // Prefer an online payment row with a gateway ref; otherwise fall back to order.payment_method
+  const onlineRows = positiveRows.filter((p) => p.method === 'stripe' || p.method === 'paypal');
+  const preferredRow = onlineRows.find((p) => p.ref && String(p.ref).trim()) || onlineRows[0] || null;
+  const provider = preferredRow ? preferredRow.method : order.payment_method;
+  if (provider !== 'stripe' && provider !== 'paypal') {
+    return json({
+      error: 'Only Stripe and PayPal payments can be refunded online. For cash/Venmo/Cash App, refund manually and use Undo payment.',
+    }, 400);
+  }
+  const chargeRef = preferredRow && preferredRow.ref ? String(preferredRow.ref).trim() : null;
+  const reason = String(body.reason || 'requested_by_customer').trim().slice(0, 40);
+  const note = String(body.note || '').trim().slice(0, 200);
+  const idempotencyKey = `ord-${id}-${alreadyRefundedCents}-${refundCents}`;
+
+  const checkoutRes = await checkoutApiFetch(env, '/refund', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      orderId: id,
+      provider,
+      chargeRef,
+      amountCents: refundCents,
+      reason,
+      note,
+      idempotencyKey,
+    }),
+  });
+  if (!checkoutRes) {
+    return json({ error: 'Checkout service unavailable — refund not processed' }, 502);
+  }
+  const checkoutData = await checkoutRes.json().catch(() => ({}));
+  if (!checkoutRes.ok || !checkoutData.ok) {
+    return json({ error: checkoutData.error || 'Refund failed at payment provider' }, checkoutRes.status || 400);
+  }
+
+  const isFullRefund = (alreadyRefundedCents + refundCents) >= grossCollectedCents;
+  const shouldCancel = body.cancel_order === undefined ? isFullRefund : Boolean(body.cancel_order);
+  const ts = Date.now().toString(36);
+  const refundRowId = `ref_${id}_${ts}`;
+  const payAdjId = `pay_ref_${id}_${ts}`;
+  const refundRef = String(checkoutData.refundId || refundRowId);
+  const resolvedChargeRef = checkoutData.chargeRef ? String(checkoutData.chargeRef) : chargeRef;
+  const refundStatus = String(checkoutData.status || 'succeeded');
+
+  await env.DB.prepare(`
+    INSERT INTO order_refunds (
+      id, order_id, provider, provider_refund_id, provider_charge_ref,
+      amount_cents, reason, note, cancelled_order, actor, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+  `).bind(
+    refundRowId, id, provider, refundRef, resolvedChargeRef,
+    refundCents, reason, note || null, shouldCancel ? 1 : 0, actor || 'admin', refundStatus
+  ).run();
+
+  await env.DB.prepare(`
+    INSERT INTO payments (id, order_id, order_number, customer_name, amount, method, method_details, ref, date, created_at, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), 1)
+  `).bind(
+    payAdjId, id, `MR-${id}`, order.customer_name || '',
+    -(refundCents / 100), provider,
+    JSON.stringify({ type: 'refund', reason, note }),
+    refundRef
+  ).run();
+
+  if (isFullRefund) {
+    await env.DB.prepare(`UPDATE orders SET payment_status = 'unpaid' WHERE id = ?`).bind(id).run();
+  }
+
+  if (shouldCancel && order.status !== 'cancelled') {
+    await env.DB.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ?`).bind(id).run();
+    await env.DB.prepare(`
+      INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, 'order:cancelled')
+    `).bind(id, actor || 'admin').run();
+    if (order.weekly_drop_id) {
+      await env.DB.prepare(
+        "UPDATE weekly_drop_reservations SET status = 'expired' WHERE order_id = ?"
+      ).bind(id).run();
+    }
+  }
+
+  const refundEventLabel = `order:refunded:${provider}:$${(refundCents / 100).toFixed(2)}:${refundRef}`.slice(0, 120);
+  await env.DB.prepare(`
+    INSERT INTO order_events (order_id, actor, event) VALUES (?, ?, ?)
+  `).bind(id, actor || 'admin', refundEventLabel).run();
+
+  const tgMsg = [
+    `💸 Refund issued (${isFullRefund ? 'Full' : 'Partial'}) — MR-${id}`,
+    `👤 ${order.customer_name || 'Customer'}`,
+    `💰 -$${(refundCents / 100).toFixed(2)} via ${provider}`,
+    `🔖 ${refundRef}`,
+    shouldCancel ? `🚫 Order cancelled & stock released` : `📦 Order stays active`,
+  ].join('\n');
+
+  const notifyJob = Promise.allSettled([
+    env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? notifyTelegram(env, tgMsg) : Promise.resolve(),
+    body.send_email !== false ? sendCustomerRefundEmail(env, order, {
+      refundCents, isFullRefund, provider, refundId: refundRef, reason,
+    }) : Promise.resolve(),
+  ]);
+  if (ctx?.waitUntil) ctx.waitUntil(notifyJob);
+  else await notifyJob;
+
+  return json({
+    ok: true,
+    refund: {
+      id: refundRowId,
+      order_id: id,
+      provider,
+      provider_refund_id: refundRef,
+      provider_charge_ref: resolvedChargeRef,
+      amount_cents: refundCents,
+      reason,
+      note: note || null,
+      is_full_refund: isFullRefund,
+      cancelled_order: shouldCancel,
+      actor: actor || 'admin',
+      status: refundStatus,
+    },
+    remaining_refundable_cents: Math.max(0, refundableCents - refundCents),
   }, 200);
 }
 

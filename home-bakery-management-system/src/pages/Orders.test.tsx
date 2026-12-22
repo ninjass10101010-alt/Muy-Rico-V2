@@ -36,9 +36,23 @@ vi.mock("../utils/api", () => ({
   fetchOrders: vi.fn(async () => []),
   generateOrderLabels: vi.fn(async () => ({ ok: true })),
   receiptHtmlUrl: () => "",
-  fetchOrder: vi.fn(async () => ({ order: {}, events: [] })),
+  fetchOrder: vi.fn(async () => ({ order: {}, events: [], refunds: [] })),
   paidCentsForOrder: () => 0,
   remainingBalanceCents: () => 0,
+  refundOrderApi: vi.fn(async () => ({
+    ok: true,
+    refund: {
+      id: "ref_1",
+      order_id: 102,
+      provider: "stripe",
+      provider_refund_id: "re_test_123",
+      amount_cents: 1600,
+      is_full_refund: true,
+      cancelled_order: true,
+      status: "succeeded",
+    },
+    remaining_refundable_cents: 0,
+  })),
 }));
 
 const mkOrder = (partial: Partial<Order>): Order => ({
@@ -157,5 +171,49 @@ describe("Orders stuck-in-checkout filter", () => {
     });
     expect(container.textContent).toContain("MR-95");
     expect(container.textContent).toContain("Samantha Wieringa");
+  });
+});
+
+describe("Orders refund UI", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    store.orders = [
+      mkOrder({
+        id: "102",
+        orderNumber: "MR-102",
+        customerName: "Jeffery Garcia",
+        email: "jgarcia@example.com",
+        total: 16,
+        subtotal: 16,
+        paymentMethod: "stripe",
+        paymentStatus: "paid",
+        status: "pending",
+      }),
+    ];
+    store.payments = [
+      { id: "pay_102", orderId: "102", amount: 16, method: "stripe", date: "2026-12-21" },
+    ];
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  it("opens Refund Payment panel on a paid Stripe order and calls refundOrderApi", async () => {
+    const { refundOrderApi, fetchOrders } = await import("../utils/api");
+    vi.mocked(fetchOrders).mockResolvedValue([]);
+    const { container } = render();
+    const row = container.querySelector("tbody tr") as HTMLElement;
+    expect(row).toBeTruthy();
+    await act(async () => { row.click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Refund Payment");
+    clickByText(container, "Refund Payment");
+    expect(container.textContent).toContain("Refund via Stripe");
+    await act(async () => {
+      clickByText(container, "Issue Refund ($16.00)");
+    });
+    expect(refundOrderApi).toHaveBeenCalledWith(102, expect.objectContaining({
+      amount_cents: 1600,
+      reason: "requested_by_customer",
+      cancel_order: true,
+    }));
   });
 });
