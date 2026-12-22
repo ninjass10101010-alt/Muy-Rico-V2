@@ -138,6 +138,8 @@ import {
   buildFallbackChatReply,
   sanitizeSupportMessageInput,
   buildSupportReplyEmail,
+  guardChatReplyHallucination,
+  buildSupportOwnerEmail,
 } from './chat-lib.js';
 import {
   ALLOWED_MARKET_DEPARTMENTS,
@@ -188,6 +190,7 @@ import {
   normalizeAlertCode,
   wasRecentlyAlerted,
   recordAndDispatchPaymentAlert,
+  resolvePaymentAlertEmails,
 } from './payment-alerts-lib.js';
 
 export default {
@@ -9729,10 +9732,18 @@ async function handlePublicChat(request, env) {
     });
   }
 
-  return json({
+  const guarded = guardChatReplyHallucination({
     reply,
-    suggest_handoff: flags.suggestHandoff,
-    model_used: modelUsed,
+    message: turn.message,
+    history: turn.history,
+    language: turn.language,
+  });
+
+  return json({
+    reply: guarded.reply,
+    suggest_handoff: flags.suggestHandoff || guarded.suggestHandoff,
+    open_handoff: guarded.openHandoff,
+    model_used: guarded.intercepted ? 'guard' : modelUsed,
   }, 200);
 }
 
@@ -9775,6 +9786,32 @@ async function createSupportMessage(request, env, ctx) {
     }
 
     if (env.RESEND_API_KEY) {
+      // 1. Notify Jeff & Bex directly by email (ninjass10101010@gmail.com + Bexgarcia0208@gmail.com)
+      const ownerRecipients = resolvePaymentAlertEmails(env);
+      if (ownerRecipients.length > 0) {
+        const ownerEmail = buildSupportOwnerEmail({ id, ...d });
+        try {
+          await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + env.RESEND_API_KEY,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: env.EMAIL_FROM || 'Muy Rico Bakery <orders@muy-rico.com>',
+              to: ownerRecipients,
+              reply_to: ownerEmail.reply_to,
+              subject: ownerEmail.subject,
+              text: ownerEmail.text,
+              html: ownerEmail.html,
+            }),
+          });
+        } catch (err) {
+          console.error('Support owner email notify failed:', err);
+        }
+      }
+
+      // 2. Send polite customer acknowledgment email
       const isEs = d.language === 'es';
       const firstName = d.customer_name.split(/\s+/)[0] || (isEs ? 'hola' : 'there');
       const subject = isEs
