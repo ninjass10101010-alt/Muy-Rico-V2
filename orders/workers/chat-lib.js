@@ -147,6 +147,27 @@ function fmtDollars(cents) {
   return `$${((Number(cents) || 0) / 100).toFixed(2)}`;
 }
 
+function fmtCloseTimeET(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return (
+      d.toLocaleString('en-US', {
+        timeZone: 'America/Detroit',
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' ET'
+    );
+  } catch {
+    return String(iso);
+  }
+}
+
 /**
  * Builds the live D1-grounded system prompt.
  * SECURITY / PRIVACY INVARIANT: NEVER includes pickup_address_full or internal cost/margin fields.
@@ -174,13 +195,13 @@ export function buildBakerySystemPrompt({
               );
               subDetails += `\n  Cookie Box Flavors (mix, match & repeat any ${it.box_size || ''}):\n${flLines.join('\n')}`;
             }
-            if (it.item_type === 'packs' && Array.isArray(it.packs) && it.packs.length > 0) {
+            if (Array.isArray(it.packs) && it.packs.length > 0) {
               const pkList = it.packs
-                .map((pk) => `${pk.label_en}: ${fmtDollars(pk.price_cents)}`)
+                .map((pk) => `${pk.label_en || pk.label}: ${fmtDollars(pk.price_cents)}`)
                 .join(' | ');
               subDetails += `\n  Pack Options: ${pkList}`;
             }
-            return `  - ${it.name_en}${unit}: ${fmtDollars(it.price_cents)} · ${stock} · max ${it.max_per_order || 1}/order${desc}${subDetails}`;
+            return `  - ${it.name_en}${unit}: ${Array.isArray(it.packs) && it.packs.length ? `${fmtDollars(it.packs[0].price_cents)}+` : fmtDollars(it.price_cents)} · ${stock} · max ${it.max_per_order || 1}/order${desc}${subDetails}`;
           });
           const waves = (d.pickup_slots || [])
             .map((s) => `${s.label} (${s.remaining_slots} spots)`)
@@ -197,7 +218,7 @@ export function buildBakerySystemPrompt({
             ? `${d.meetup_label} (${d.meetup_window}, ${fmtDollars(d.meetup_fee_cents)} fee, ${fmtDollars(d.meetup_min_order_cents)} min, ${d.meetup_remaining} spots)`
             : 'GR Meetup not enabled on this drop';
           return [
-            `Sale: "${d.title_en}" [${d.state}] · Pickup Date: ${d.pickup_date} · Closes: ${d.closes_at}`,
+            `Sale: "${d.title_en}" [${d.state}] · Pickup Date: ${d.pickup_date} · Closes: ${fmtCloseTimeET(d.closes_at)}`,
             `Public Pickup Area: ${d.pickup_address_hint || 'Holland, MI (exact address emailed after payment)'}`,
             `Pickup Waves: ${waves || 'See weekly page'}`,
             `Delivery: ${zones}`,
