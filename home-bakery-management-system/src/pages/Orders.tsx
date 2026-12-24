@@ -7,6 +7,7 @@ import Modal from "../components/ui/Modal";
 import EditOrderModal from "../components/EditOrderModal";
 import { formatCurrency, formatDate, formatDateTime, PAYMENT_METHOD_LABELS, ONLINE_ONLY, formatPaymentSubMethod, dueTier, urgencyRank, DUE_TIER_LABELS } from "../utils/format";
 import { createOrderPayLinkApi, fetchOrders, generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents, refundOrderApi } from "../utils/api";
+import { formatFlavorSelections } from "../utils/weeklyDrop";
 import type { ApiOrderEvent, ApiOrderRefund } from "../utils/api";
 import type { Order, OrderSource, OrderStatus, PaymentMethod } from "../types";
 import type { Page } from "../App";
@@ -589,14 +590,22 @@ export default function Orders({
               </div>
             </div>
             <div className="divide-y divide-sand-100 rounded-xl border border-sand-100">
-              {selected.items.map((i) => {
+              {selected.items.map((i, idx) => {
                 const img = products.find((p) => p.id === i.productId)?.image_url;
+                const flavorText = formatFlavorSelections(i.flavors, "en");
                 return (
-                <div key={i.productId} className="flex items-center justify-between px-3 py-2 text-sm">
-                  <span className="flex items-center gap-1.5">
-                    <ProductIcon emoji={i.emoji} imageUrl={img} size={18} /> {i.name} × {i.qty}
-                  </span>
-                  <span className="font-medium">{formatCurrency(i.qty * i.price)}</span>
+                <div key={`${i.productId}-${idx}`} className="px-3 py-2 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium text-cocoa">
+                      <ProductIcon emoji={i.emoji} imageUrl={img} size={18} /> {i.name} × {i.qty}
+                    </span>
+                    <span className="font-medium shrink-0">{formatCurrency(i.qty * i.price)}</span>
+                  </div>
+                  {flavorText && (
+                    <div className="mt-1 pl-6 text-xs text-cocoa-muted">
+                      {flavorText}
+                    </div>
+                  )}
                 </div>
                 );
               })}

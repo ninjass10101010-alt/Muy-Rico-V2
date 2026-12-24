@@ -183,6 +183,19 @@ describe("Orders refund UI", () => {
         orderNumber: "MR-102",
         customerName: "Jeffery Garcia",
         email: "jgarcia@example.com",
+        items: [
+          {
+            productId: "drop_xmas_week2_2026_cookies_4",
+            name: "Cookie Set of 4",
+            emoji: "🍪",
+            qty: 1,
+            price: 16,
+            flavors: [
+              { flavor_id: "chocolate_chip", name_en: "Chocolate Chip Coqui", name_es: "Chocolate Chip Coquí", qty: 2 },
+              { flavor_id: "s_mores", name_en: "S'mores", name_es: "S'mores", qty: 2 },
+            ],
+          },
+        ],
         total: 16,
         subtotal: 16,
         paymentMethod: "stripe",
@@ -204,6 +217,8 @@ describe("Orders refund UI", () => {
     expect(row).toBeTruthy();
     await act(async () => { row.click(); });
     await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).toContain("Chocolate Chip Coqui ×2");
+    expect(container.textContent).toContain("S'mores ×2");
     expect(container.textContent).toContain("Refund Payment");
     clickByText(container, "Refund Payment");
     expect(container.textContent).toContain("Refund via Stripe");
