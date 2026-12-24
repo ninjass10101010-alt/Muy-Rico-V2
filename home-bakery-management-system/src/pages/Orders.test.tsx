@@ -217,8 +217,9 @@ describe("Orders refund UI", () => {
     expect(row).toBeTruthy();
     await act(async () => { row.click(); });
     await act(async () => { await Promise.resolve(); });
-    expect(container.textContent).toContain("Chocolate Chip Coqui ×2");
-    expect(container.textContent).toContain("S'mores ×2");
+    expect(container.textContent).toContain("Pack Station Checklist");
+    expect(container.textContent).toContain("2×Chocolate Chip Coqui");
+    expect(container.textContent).toContain("2×S'mores");
     expect(container.textContent).toContain("Refund Payment");
     clickByText(container, "Refund Payment");
     expect(container.textContent).toContain("Refund via Stripe");

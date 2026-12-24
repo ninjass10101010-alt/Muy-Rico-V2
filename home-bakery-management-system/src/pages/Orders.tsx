@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, Copy, RotateCcw, Tag, Trash2, Wallet } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChefHat, ChevronDown, ClipboardList, Copy, Printer, RotateCcw, Tag, Trash2, Wallet } from "lucide-react";
 import { useStore } from "../context/StoreContext";
 import Badge from "../components/ui/Badge";
 import ProductIcon from "../components/ProductIcon";
 import Modal from "../components/ui/Modal";
 import EditOrderModal from "../components/EditOrderModal";
+import BakePrepView from "../components/BakePrepView";
 import { formatCurrency, formatDate, formatDateTime, PAYMENT_METHOD_LABELS, ONLINE_ONLY, formatPaymentSubMethod, dueTier, urgencyRank, DUE_TIER_LABELS } from "../utils/format";
 import { createOrderPayLinkApi, fetchOrders, generateOrderLabels, receiptHtmlUrl, fetchOrder, paidCentsForOrder, remainingBalanceCents, refundOrderApi } from "../utils/api";
 import { formatFlavorSelections } from "../utils/weeklyDrop";
+import { computeBakeDemand } from "../utils/bakePrep";
 import type { ApiOrderEvent, ApiOrderRefund } from "../utils/api";
 import type { Order, OrderSource, OrderStatus, PaymentMethod } from "../types";
 import type { Page } from "../App";
@@ -41,7 +43,28 @@ export default function Orders({
   initialFilter?: { status?: string; payment?: string } | null;
   onInitialFilterApplied?: () => void;
 }) {
-  const { orders, products, payments, customers, apiDeductInventory, recordPayment, profile, apiUpdateOrder, apiDeleteOrder, handleRelinkOrder, refreshOrders, refreshPayments, refreshLabelTemplates, receipts, resendReceipt, generateReceipt, handleSendOrderStatement, handleSendOverdueStatements } = useStore();
+  const { orders, products, inventory = [], payments, customers, apiDeductInventory, recordPayment, profile, apiUpdateOrder, apiDeleteOrder, handleRelinkOrder, refreshOrders, refreshPayments, refreshLabelTemplates, receipts, resendReceipt, generateReceipt, handleSendOrderStatement, handleSendOverdueStatements } = useStore();
+  const [viewMode, setViewMode] = useState<"board" | "prep">("board");
+  const [packedChecks, setPackedChecks] = useState<Record<string, Record<string, boolean>>>(() => {
+    try {
+      const raw = localStorage.getItem("mr_order_pack_checks_v1");
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const togglePackCheck = (orderId: string, key: string) => {
+    setPackedChecks((prev) => {
+      const nextOrder = { ...(prev[orderId] || {}), [key]: !prev[orderId]?.[key] };
+      const next = { ...prev, [orderId]: nextOrder };
+      try { localStorage.setItem("mr_order_pack_checks_v1", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const totalBakePieces = useMemo(
+    () => computeBakeDemand(orders, products).reduce((s, d) => s + d.qtyOrdered, 0),
+    [orders, products],
+  );
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [payFilter, setPayFilter] = useState<string>("all");
@@ -275,6 +298,38 @@ export default function Orders({
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-sand-200 bg-sand-50 p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode("board")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              viewMode === "board" ? "bg-white text-palm shadow-sm" : "text-cocoa-muted hover:text-cocoa"
+            }`}
+          >
+            <ClipboardList size={14} /> Orders &amp; Pack Board
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("prep")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              viewMode === "prep" ? "bg-white text-palm shadow-sm" : "text-cocoa-muted hover:text-cocoa"
+            }`}
+          >
+            <ChefHat size={14} /> Cookie Bake &amp; Recipe Prep
+            {totalBakePieces > 0 && (
+              <span className="rounded-full bg-palm px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {totalBakePieces}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {viewMode === "prep" ? (
+        <BakePrepView orders={orders} products={products} inventory={inventory} />
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <FilterSelect
           value={statusFilter}
@@ -392,6 +447,7 @@ export default function Orders({
               <tr className="border-b border-sand-100 bg-sand-50 text-left text-xs uppercase tracking-wide text-cocoa-muted">
                 <th className="px-4 py-3">Order</th>
                 <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Items &amp; Flavors</th>
                 <th className="px-4 py-3">Source</th>
                 <th className="px-4 py-3">Due</th>
                 <th className="px-4 py-3">Payment</th>
@@ -414,6 +470,32 @@ export default function Orders({
                   <td className="px-4 py-3 text-cocoa-muted">
                     {o.customerName}
                     {o.email && <span className="block text-[10px] text-cocoa-muted/70">{o.email}</span>}
+                  </td>
+                  <td className="px-4 py-3 max-w-xs">
+                    <div className="space-y-1">
+                      {o.items.map((it, idx) => {
+                        const flText = formatFlavorSelections(it.flavors, "en");
+                        return (
+                          <div key={`${o.id}-it-${idx}`} className="text-xs leading-snug">
+                            <span className="font-semibold text-cocoa">
+                              {it.qty}× {it.name}
+                            </span>
+                            {flText && (
+                              <div className="mt-0.5 flex flex-wrap gap-1">
+                                {(it.flavors || []).filter((f) => f.qty > 0).map((f) => (
+                                  <span
+                                    key={f.flavor_id}
+                                    className="inline-flex items-center rounded-full border border-sand-200 bg-sand-50 px-2 py-0.5 text-[10px] font-medium text-cocoa"
+                                  >
+                                    {f.qty * Math.max(1, it.qty)}× {f.name_en || f.name_es}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap items-center gap-1">
@@ -589,27 +671,111 @@ export default function Orders({
                 <Badge tone={selected.status}>{selected.status}</Badge>
               </div>
             </div>
-            <div className="divide-y divide-sand-100 rounded-xl border border-sand-100">
-              {selected.items.map((i, idx) => {
-                const img = products.find((p) => p.id === i.productId)?.image_url;
-                const flavorText = formatFlavorSelections(i.flavors, "en");
-                return (
-                <div key={`${i.productId}-${idx}`} className="px-3 py-2 text-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-medium text-cocoa">
-                      <ProductIcon emoji={i.emoji} imageUrl={img} size={18} /> {i.name} × {i.qty}
-                    </span>
-                    <span className="font-medium shrink-0">{formatCurrency(i.qty * i.price)}</span>
-                  </div>
-                  {flavorText && (
-                    <div className="mt-1 pl-6 text-xs text-cocoa-muted">
-                      {flavorText}
+            {(() => {
+              const ordChecks = packedChecks[selected.id] || {};
+              const checkKeys: string[] = [];
+              selected.items.forEach((it, idx) => {
+                if (Array.isArray(it.flavors) && it.flavors.length > 0) {
+                  it.flavors.filter((f) => f.qty > 0).forEach((f) => {
+                    checkKeys.push(`box-${idx}-${f.flavor_id}`);
+                  });
+                } else {
+                  checkKeys.push(`item-${idx}`);
+                }
+              });
+              const checkedCount = checkKeys.filter((k) => ordChecks[k]).length;
+              return (
+                <div className="rounded-xl border border-palm/25 bg-palm/[0.03] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-palm">
+                        Pack Station Checklist
+                      </span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        checkedCount === checkKeys.length && checkKeys.length > 0
+                          ? "bg-mid-green-light/25 text-mid-green"
+                          : "bg-white text-cocoa border border-sand-200"
+                      }`}>
+                        {checkedCount} / {checkKeys.length} packed
+                      </span>
                     </div>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sand-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-cocoa hover:bg-sand-50"
+                    >
+                      <Printer size={12} /> Print Ticket
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {selected.items.map((i, idx) => {
+                      const img = products.find((p) => p.id === i.productId)?.image_url;
+                      const activeFlavors = (i.flavors || []).filter((f) => f.qty > 0);
+                      if (activeFlavors.length > 0) {
+                        return (
+                          <div key={`${i.productId}-${idx}`} className="rounded-xl border border-sand-200 bg-white p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-sm font-bold text-cocoa">
+                                <ProductIcon emoji={i.emoji} imageUrl={img} size={18} /> {i.qty}× {i.name}
+                              </span>
+                              <span className="text-sm font-semibold text-cocoa">{formatCurrency(i.qty * i.price)}</span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {activeFlavors.map((fl) => {
+                                const ck = `box-${idx}-${fl.flavor_id}`;
+                                const isDone = Boolean(ordChecks[ck]);
+                                return (
+                                  <label
+                                    key={ck}
+                                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                                      isDone
+                                        ? "border-mid-green/40 bg-mid-green-light/15 text-mid-green line-through"
+                                        : "border-sand-200 bg-sand-50/70 text-cocoa hover:border-palm/40"
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isDone}
+                                      onChange={() => togglePackCheck(selected.id, ck)}
+                                      className="accent-palm"
+                                    />
+                                    <span className="font-bold">{fl.qty * Math.max(1, i.qty)}×</span>
+                                    <span className="font-medium">{fl.name_en || fl.name_es}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
+                      const ck = `item-${idx}`;
+                      const isDone = Boolean(ordChecks[ck]);
+                      return (
+                        <label
+                          key={`${i.productId}-${idx}`}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+                            isDone
+                              ? "border-mid-green/40 bg-mid-green-light/15 text-mid-green line-through"
+                              : "border-sand-200 bg-white text-cocoa hover:border-palm/40"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 font-medium">
+                            <input
+                              type="checkbox"
+                              checked={isDone}
+                              onChange={() => togglePackCheck(selected.id, ck)}
+                              className="accent-palm"
+                            />
+                            <ProductIcon emoji={i.emoji} imageUrl={img} size={18} /> {i.qty}× {i.name}
+                          </span>
+                          <span className="font-semibold shrink-0">{formatCurrency(i.qty * i.price)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-                );
-              })}
-            </div>
+              );
+            })()}
             <div className="space-y-1 rounded-xl bg-sand-50 p-3 text-sm">
               <div className="flex justify-between text-cocoa-muted">
                 <span>Subtotal</span>
@@ -1458,6 +1624,8 @@ export default function Orders({
           }
         }}
       />
+        </>
+      )}
     </div>
   );
 }
