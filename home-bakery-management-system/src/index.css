@@ -1,38 +1,44 @@
 @import "tailwindcss";
 
 @theme {
-  /* ── Color scales (full ramps for consistent usage) ── */
-  --color-sand-50: #faf5ef;
-  --color-sand-100: #f5edd8;
-  --color-sand-200: #e8dbc4;
-  --color-sand-300: #d4c1a5;
-  --color-sand-400: #c4a86c;
+  /* ── Tropical Pastel Palette (matches weekly.html cookie drop) ── */
+  --color-sand-50: #fffdf8;
+  --color-sand-100: #f4efe6;
+  --color-sand-200: #e4d7c5;
+  --color-sand-300: #d1bfa7;
+  --color-sand-400: #b6862c;
 
-  --color-palm: #1e4636;
-  --color-palm-light: #2a5c48;
-  --color-palm-50: #f0f5f2;
-  --color-palm-700: #16352a;
+  --color-palm: #153a2b;
+  --color-palm-light: #22543f;
+  --color-palm-50: #eaf6f2;
+  --color-palm-700: #0f2b1f;
 
-  --color-coral: #e88a86;
-  --color-coral-light: #fbd3d1;
+  --color-coral: #e07a74;
+  --color-coral-light: #ffe3e8;
 
-  --color-hibiscus: #d93d59;
-  --color-hibiscus-light: #e8637c;
+  --color-hibiscus: #c93b4b;
+  --color-hibiscus-light: #e25f6d;
 
-  --color-mid-green: #40916c;
-  --color-mid-green-light: #5fb089;
+  --color-mid-green: #2e7d5b;
+  --color-mid-green-light: #52a982;
 
-  --color-cocoa: #2c2523;
-  --color-cocoa-muted: #706561;
+  --color-cocoa: #243b30;
+  --color-cocoa-muted: #5a7066;
+
+  /* ── Tropical Pastel Accents ── */
+  --color-pastel-mint: #ddf1ec;
+  --color-pastel-blush: #ffe3e8;
+  --color-pastel-butter: #f8f0d3;
+  --color-pastel-lavender: #ede4f8;
 
   /* ── Typography ── */
   --font-serif: 'Cormorant Garamond', serif;
   --font-sans: 'Quicksand', sans-serif;
 
-  /* ── Shadows (warm-tinted) ── */
-  --shadow-card: 0 1px 2px rgba(44, 37, 35, 0.06);
-  --shadow-card-hover: 0 8px 24px rgba(44, 37, 35, 0.10);
-  --shadow-modal: 0 20px 60px rgba(44, 37, 35, 0.15);
+  /* ── Shadows (palm-tinted) ── */
+  --shadow-card: 0 2px 12px rgba(21, 58, 43, 0.05);
+  --shadow-card-hover: 0 10px 28px rgba(21, 58, 43, 0.10);
+  --shadow-modal: 0 22px 60px rgba(21, 58, 43, 0.16);
 }
 
 /* ── Radius rule (one scale, documented) ── */
@@ -64,14 +70,19 @@
     @apply inline-flex items-center justify-center gap-2 rounded-xl bg-hibiscus px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-hibiscus-light;
   }
 
-  /* Card: consistent radius + shadow */
+  /* Card: soft Tropical Pastel surface */
   .card {
-    @apply rounded-xl border border-sand-200 bg-white shadow-sm;
+    @apply rounded-2xl border border-sand-200/80 bg-white/95 shadow-[0_4px_18px_rgba(21,58,43,0.05)];
   }
 }
 
 body {
   background-color: var(--color-sand-50);
+  background-image:
+    radial-gradient(640px 360px at 0% 0%, rgba(221, 241, 236, 0.55), transparent 70%),
+    radial-gradient(560px 340px at 100% 0%, rgba(255, 227, 232, 0.48), transparent 70%),
+    radial-gradient(680px 380px at 50% 100%, rgba(248, 240, 211, 0.45), transparent 70%);
+  background-attachment: fixed;
   color: var(--color-cocoa);
   font-family: var(--font-sans);
 }
@@ -104,11 +115,134 @@ h1, h2, h3, h4, h5, h6 {
   }
 }
 
-/* iOS Safari gives <input type=date> a large intrinsic width that overflows
-   narrow containers; force it to respect layout sizing. */
-input[type="date"] {
+/* iOS Safari gives date/datetime-local/time inputs intrinsic widths that
+   overflow narrow containers; force them to respect layout sizing. */
+input[type="date"],
+input[type="datetime-local"],
+input[type="time"] {
   -webkit-appearance: none;
   appearance: none;
+  display: block;
   min-width: 0;
+  max-width: 100%;
   width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+/* ── MarketPOS UI/IX & Compositor-Safe Micro-Motion ───────────────────────── */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes posTilePop {
+  0% { transform: scale(1); }
+  35% { transform: scale(0.955); }
+  75% { transform: scale(1.018); }
+  100% { transform: scale(1); }
+}
+
+@keyframes posBadgePop {
+  0% { transform: scale(0.68); opacity: 0.7; }
+  65% { transform: scale(1.14); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes posCartRowIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes posTotalBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.055); }
+  100% { transform: scale(1); }
+}
+
+@keyframes posFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes posModalIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes posSheetIn {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes posPulseRing {
+  0% { transform: scale(0.9); opacity: 0.75; }
+  70% { transform: scale(1.9); opacity: 0; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+@keyframes posCheckPop {
+  0% { transform: scale(0.5); opacity: 0; }
+  70% { transform: scale(1.1); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pos-tile-pop {
+    animation: posTilePop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-badge-pop {
+    animation: posBadgePop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-cart-row-in {
+    animation: posCartRowIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-total-bump {
+    animation: posTotalBump 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-modal-backdrop {
+    animation: posFadeIn 160ms ease-out;
+  }
+  .pos-modal-panel {
+    animation: posModalIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-sheet-panel {
+    animation: posSheetIn 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pos-pulse-ring {
+    animation: posPulseRing 2.4s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  }
+  .pos-check-pop {
+    animation: posCheckPop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* ── Label Studio Workbench & Reduced-Motion-Safe Panel Transitions ───────── */
+.label-workbench-bg {
+  background-color: var(--color-sand-100);
+  background-image: radial-gradient(rgba(112, 101, 97, 0.16) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@keyframes labelPanelIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes labelSavedPop {
+  0% { transform: scale(0.92); opacity: 0.6; }
+  65% { transform: scale(1.05); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .label-panel-in {
+    animation: labelPanelIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .label-saved-pop {
+    animation: labelSavedPop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
