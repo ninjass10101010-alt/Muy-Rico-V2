@@ -45,6 +45,7 @@ export default function Topbar({
   hideNewOrder = false,
   onOpenCalendar,
   onOpenDate,
+  onOpenCommandPalette,
   search,
   setSearch,
 }: {
@@ -54,6 +55,7 @@ export default function Topbar({
   hideNewOrder?: boolean;
   onOpenCalendar: () => void;
   onOpenDate: (isoDate: string) => void;
+  onOpenCommandPalette?: () => void;
   search?: string;
   setSearch?: (v: string) => void;
 }) {
@@ -85,6 +87,21 @@ export default function Topbar({
         </div>
       </div>
       <div className="flex items-center gap-2">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label="Quick jump (Command K)"
+            title="Quick jump (⌘K / Ctrl+K)"
+            className="flex items-center gap-2 rounded-xl border border-sand-200 bg-white/95 px-2.5 py-2 text-xs font-medium text-cocoa-muted shadow-sm transition hover:border-[#b6862c]/50 hover:bg-[#DDF1EC]/30 hover:text-palm sm:px-3"
+          >
+            <Search size={15} className="shrink-0 text-palm/75" />
+            {!setSearch && <span className="hidden md:inline">Quick jump…</span>}
+            <kbd className="hidden rounded border border-sand-200 bg-sand-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-cocoa-muted sm:inline">
+              ⌘K
+            </kbd>
+          </button>
+        )}
         {setSearch && (
           <div className="hidden items-center gap-1.5 rounded-xl border border-sand-200 bg-white px-3 py-2 sm:flex">
             <Search size={16} className="shrink-0 text-cocoa-muted" />

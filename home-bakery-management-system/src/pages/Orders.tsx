@@ -30,6 +30,13 @@ const UNDETERMINED_PAYMENT =
 // "failed" alone rendered "Could not confirm the payment." in success green.
 const isFailureMsg = (msg: string) => /failed|Could not|could not/.test(msg);
 
+export interface OrderInitialFilter {
+  status?: string;
+  payment?: string;
+  view?: "board" | "prep";
+  orderId?: string;
+}
+
 export default function Orders({
   search,
   setPage,
@@ -40,7 +47,7 @@ export default function Orders({
   search: string;
   setPage: (p: Page) => void;
   setLabelFilter: (filter: string | null) => void;
-  initialFilter?: { status?: string; payment?: string } | null;
+  initialFilter?: OrderInitialFilter | null;
   onInitialFilterApplied?: () => void;
 }) {
   const { orders, products, inventory = [], payments, customers, apiDeductInventory, recordPayment, profile, apiUpdateOrder, apiDeleteOrder, handleRelinkOrder, refreshOrders, refreshPayments, refreshLabelTemplates, receipts, resendReceipt, generateReceipt, handleSendOrderStatement, handleSendOverdueStatements } = useStore();
@@ -73,8 +80,15 @@ export default function Orders({
     if (!initialFilter) return;
     if (initialFilter.status !== undefined) setStatusFilter(initialFilter.status);
     if (initialFilter.payment !== undefined) setPayFilter(initialFilter.payment);
+    if (initialFilter.view !== undefined) setViewMode(initialFilter.view);
+    if (initialFilter.orderId !== undefined) {
+      if (orders.length === 0) return;
+      setViewMode("board");
+      const found = orders.find((o) => String(o.id) === String(initialFilter.orderId));
+      if (found) setSelected(found);
+    }
     onInitialFilterApplied?.();
-  }, [initialFilter, onInitialFilterApplied]);
+  }, [initialFilter, orders, onInitialFilterApplied]);
   const [selected, setSelected] = useState<Order | null>(null);
   const [payFor, setPayFor] = useState<Order | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
